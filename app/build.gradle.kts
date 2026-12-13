@@ -32,6 +32,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // El modelo se mapea en memoria directamente desde el APK: no debe comprimirse.
+    androidResources {
+        noCompress += "tflite"
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
