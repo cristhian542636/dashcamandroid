@@ -14,7 +14,10 @@ import dev.localdashcam.core.model.VideoProfile
 import dev.localdashcam.data.SegmentEntity
 import dev.localdashcam.data.SegmentStatus
 import dev.localdashcam.data.Settings
+import dev.localdashcam.core.storage.BitrateEstimate
+import dev.localdashcam.core.storage.LoopStoragePolicy
 import dev.localdashcam.storage.ClipStorage
+import dev.localdashcam.storage.LoopCleaner
 import dev.localdashcam.util.Permissions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,12 +43,15 @@ class RecordingService : LifecycleService() {
     private lateinit var overlay: OverlayRenderer
     private lateinit var pipeline: CameraPipeline
     private lateinit var loop: SegmentLoop
+    private lateinit var cleaner: LoopCleaner
 
     private var settings = Settings()
     private var bound: BoundCapture? = null
     private var reconfigurePending = true
     private var wakeLock: PowerManager.WakeLock? = null
     private var tickerJob: Job? = null
+    private var lockedOverCapWarned = false
+    private var lowSpaceWarned = false
 
     override fun onCreate() {
         super.onCreate()
@@ -54,6 +60,7 @@ class RecordingService : LifecycleService() {
         overlay = OverlayRenderer()
         pipeline = CameraPipeline(this, this, overlay)
         loop = SegmentLoop(this, lifecycleScope, db, storage, loopListener)
+        cleaner = LoopCleaner(db, storage)
 
         // La actividad conecta/desconecta su vista previa.
         lifecycleScope.launch {
@@ -199,6 +206,7 @@ class RecordingService : LifecycleService() {
 
         override fun onSegmentStarted(segment: SegmentEntity) {
             hub.update { it.copy(recording = true, segmentStartedAt = segment.startedAt) }
+            lifecycleScope.launch { runCleanup() }
         }
 
         override fun onSegmentFinished(segment: SegmentEntity) {
@@ -228,6 +236,37 @@ class RecordingService : LifecycleService() {
     private fun affectsCapture(old: Settings, new: Settings): Boolean =
         old.resolution != new.resolution || old.codec != new.codec ||
             old.bitrateMbps != new.bitrateMbps || old.overlayEnabled != new.overlayEnabled
+
+    // ---------------------------------------------------------------- bucle de almacenamiento
+
+    /** Tras empezar cada segmento: libera espacio para él borrando lo más antiguo no bloqueado. */
+    private suspend fun runCleanup() {
+        val config = settings.storageConfig
+        val bps = BitrateEstimate.bitsPerSecond(effectiveProfile().resolution, settings.bitrateMbps, settings.recordAudio)
+        val reserve = LoopStoragePolicy.estimateSegmentBytes(bps, (SegmentLoop.SEGMENT_MS / 1000).toInt())
+        val plan = runCatching { cleaner.run(config, reserve) }
+            .onFailure { Log.e(TAG, "Error en la limpieza del bucle", it) }
+            .getOrNull() ?: return
+
+        hub.update {
+            it.copy(usedBytes = plan.totalBytesAfter, quotaBytes = config.quotaBytes, lockedBytes = plan.lockedBytes)
+        }
+        if (plan.lockedOverCap && !lockedOverCapWarned) {
+            lockedOverCapWarned = true
+            val msg = "Los clips protegidos superan el ${(config.lockedShareMax * 100).toInt()}% del espacio. " +
+                "Revisa la galería y desbloquea o exporta los que no necesites."
+            hub.banner(msg, BannerKind.WARNING)
+            Notifications.alert(this, "Muchos clips protegidos", msg)
+        }
+        if (plan.insufficientSpace && !lowSpaceWarned) {
+            lowSpaceWarned = true
+            val msg = "No queda espacio para seguir grabando en bucle: casi todo está protegido o el celular está lleno."
+            hub.banner(msg, BannerKind.WARNING)
+            Notifications.alert(this, "Almacenamiento lleno", msg)
+        } else if (!plan.insufficientSpace) {
+            lowSpaceWarned = false
+        }
+    }
 
     // ---------------------------------------------------------------- bloqueo manual
 
