@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Clips en el almacenamiento privado de la app (getExternalFilesDir) -->
+    <external-files-path name="clips" path="." />
+</paths>
