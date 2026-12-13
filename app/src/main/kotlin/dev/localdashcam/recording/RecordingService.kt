@@ -132,7 +132,8 @@ class RecordingService : LifecycleService() {
     // ---------------------------------------------------------------- inicio / fin
 
     private fun startRecording() {
-        if (loop.isRunning) return
+        // isRunning se marca de inmediato: evita un doble arranque mientras el primero se prepara.
+        if (isRunning || loop.isRunning) return
         if (!Permissions.hasCamera(this)) {
             Log.w(TAG, "Sin permiso de cámara")
             stopSelf()
