@@ -1,0 +1,314 @@
+package dev.localdashcam.recording
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.PowerManager
+import android.util.Log
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleService
+import androidx.lifecycle.lifecycleScope
+import dev.localdashcam.app
+import dev.localdashcam.core.model.VideoProfile
+import dev.localdashcam.data.SegmentEntity
+import dev.localdashcam.data.SegmentStatus
+import dev.localdashcam.data.Settings
+import dev.localdashcam.storage.ClipStorage
+import dev.localdashcam.util.Permissions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Servicio en primer plano que graba con la cámara.
+ *
+ * Android 14+: un servicio de tipo "camera" NO puede iniciarse desde segundo plano.
+ * Por eso solo lo arranca [MainActivity] estando visible (abierta a mano o por una Rutina).
+ * Si el sistema lo mata y lo reinicia (START_STICKY), no puede reabrir la cámara: avisa con
+ * una notificación y la grabación se reanuda al abrir la app.
+ */
+class RecordingService : LifecycleService() {
+
+    private val hub get() = app.recorderHub
+    private val db get() = app.database
+    private lateinit var storage: ClipStorage
+    private lateinit var overlay: OverlayRenderer
+    private lateinit var pipeline: CameraPipeline
+    private lateinit var loop: SegmentLoop
+
+    private var settings = Settings()
+    private var bound: BoundCapture? = null
+    private var reconfigurePending = true
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var tickerJob: Job? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        Notifications.createChannels(this)
+        storage = ClipStorage(this)
+        overlay = OverlayRenderer()
+        pipeline = CameraPipeline(this, this, overlay)
+        loop = SegmentLoop(this, lifecycleScope, db, storage, loopListener)
+
+        // La actividad conecta/desconecta su vista previa.
+        lifecycleScope.launch {
+            hub.previewSurfaceProvider.collect { pipeline.preview.surfaceProvider = it }
+        }
+        // Los cambios de ajustes que afectan a la cámara se aplican en el próximo segmento.
+        lifecycleScope.launch {
+            app.settings.settings.collect { new ->
+                if (affectsCapture(settings, new)) reconfigurePending = true
+                settings = new
+            }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        when (intent?.action) {
+            null -> {
+                // Reinicio automático tras ser matado: no se puede abrir la cámara desde aquí.
+                onRestartedBySystem()
+                return START_NOT_STICKY
+            }
+            ACTION_START -> startRecording()
+            ACTION_STOP -> stopRecording("Grabación detenida")
+            ACTION_LOCK -> lockFromUser()
+        }
+        return START_STICKY
+    }
+
+    // ---------------------------------------------------------------- inicio / fin
+
+    private fun startRecording() {
+        if (loop.isRunning) return
+        if (!Permissions.hasCamera(this)) {
+            Log.w(TAG, "Sin permiso de cámara")
+            stopSelf()
+            return
+        }
+        if (!promoteToForeground()) {
+            stopSelf()
+            return
+        }
+        isRunning = true
+        acquireWakeLock()
+        lifecycleScope.launch {
+            settings = app.settings.current()
+            app.settings.setWasRecording(true)
+            markInterruptedSegments()
+            reconfigurePending = true
+            loop.start()
+            startTicker()
+        }
+    }
+
+    /** Detención ordenada: el segmento en curso se cierra bien antes de parar. */
+    private fun stopRecording(reason: String?) {
+        if (!loop.isRunning) {
+            finishService(reason)
+            return
+        }
+        loop.stop(reason)
+    }
+
+    private fun finishService(reason: String?) {
+        tickerJob?.cancel()
+        pipeline.unbind()
+        bound = null
+        releaseWakeLock()
+        isRunning = false
+        hub.update { it.copy(recording = false, segmentStartedAt = null) }
+        reason?.let { hub.banner(it, BannerKind.INFO) }
+        lifecycleScope.launch {
+            app.settings.setWasRecording(false)
+            ServiceCompat.stopForeground(this@RecordingService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun promoteToForeground(): Boolean {
+        var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+        if (Permissions.hasAudio(this)) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        if (Permissions.hasFineLocation(this)) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        return try {
+            ServiceCompat.startForeground(
+                this, Notifications.ID_RECORDING, Notifications.recording(this, "Iniciando…"), types,
+            )
+            true
+        } catch (e: Exception) {
+            // Por ejemplo, ForegroundServiceStartNotAllowedException si la app no está visible.
+            Log.e(TAG, "No se pudo iniciar en primer plano", e)
+            Notifications.alert(this, "No se pudo iniciar la grabación", "Abre la app para grabar.")
+            false
+        }
+    }
+
+    private fun onRestartedBySystem() {
+        lifecycleScope.launch {
+            markInterruptedSegments()
+            if (app.settings.wasRecording.first()) {
+                Notifications.alert(
+                    this@RecordingService,
+                    "Grabación interrumpida",
+                    "Android detuvo la dashcam. Toca para abrir la app y reanudar.",
+                )
+            }
+            stopSelf()
+        }
+    }
+
+    /** Segmentos que quedaron "grabando" tras un cierre forzado: el MP4 no tiene índice. */
+    private suspend fun markInterruptedSegments() = withContext(Dispatchers.IO) {
+        if (loop.isRunning) return@withContext
+        for (s in db.segments().recording()) {
+            val file = java.io.File(s.filePath)
+            if (!file.exists() || file.length() == 0L) {
+                db.segments().delete(listOf(s.id))
+            } else {
+                db.segments().update(s.copy(status = SegmentStatus.CORRUPT, sizeBytes = file.length()))
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- segmentos
+
+    private val loopListener = object : SegmentLoop.Listener {
+        override suspend fun sessionForNextSegment(): SegmentLoop.Session {
+            val current = bound
+            val capture = if (current == null || reconfigurePending) {
+                reconfigurePending = false
+                pipeline.bind(captureConfig()).also { bound = it }
+            } else current
+            val audio = settings.recordAudio && Permissions.hasAudio(this@RecordingService)
+            hub.update {
+                it.copy(
+                    recording = true,
+                    profileLabel = capture.profile.label,
+                    codecLabel = capture.codec.label,
+                    audio = audio,
+                )
+            }
+            return SegmentLoop.Session(capture, audio)
+        }
+
+        override fun onSegmentStarted(segment: SegmentEntity) {
+            hub.update { it.copy(recording = true, segmentStartedAt = segment.startedAt) }
+        }
+
+        override fun onSegmentFinished(segment: SegmentEntity) {
+            if (segment.status == SegmentStatus.CORRUPT) {
+                hub.banner("Un segmento no se guardó bien", BannerKind.WARNING)
+            }
+        }
+
+        override fun onLoopStopped(reason: String?) {
+            if (reason != null && reason != "Grabación detenida") {
+                Notifications.alert(this@RecordingService, "Dashcam detenida", reason)
+            }
+            finishService(reason)
+        }
+    }
+
+    private fun captureConfig(): CaptureConfig = CaptureConfig(
+        profile = effectiveProfile(),
+        codec = settings.codec,
+        bitrateMbps = settings.bitrateMbps,
+        overlay = settings.overlayEnabled,
+        targetRotation = hub.targetRotation.value,
+    )
+
+    private fun effectiveProfile(): VideoProfile = settings.videoProfile
+
+    private fun affectsCapture(old: Settings, new: Settings): Boolean =
+        old.resolution != new.resolution || old.codec != new.codec ||
+            old.bitrateMbps != new.bitrateMbps || old.overlayEnabled != new.overlayEnabled
+
+    // ---------------------------------------------------------------- bloqueo manual
+
+    private fun lockFromUser() {
+        if (!loop.isRunning) {
+            if (!isRunning) stopSelf()
+            return
+        }
+        // Se completa en el paso de impacto (bloquea anterior, actual y siguiente).
+    }
+
+    // ---------------------------------------------------------------- estado periódico
+
+    private fun startTicker() {
+        tickerJob?.cancel()
+        tickerJob = lifecycleScope.launch {
+            var n = 0
+            while (isActive) {
+                onTick(n++)
+                delay(1_000)
+            }
+        }
+    }
+
+    private fun onTick(n: Int) {
+        if (n % 5 == 0 && loop.isRunning) {
+            val s = hub.state.value
+            Notifications.updateRecording(this, "${s.profileLabel} · ${s.codecLabel}${if (s.audio) " · audio" else ""}")
+        }
+    }
+
+    // ---------------------------------------------------------------- wake lock
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "dashcam:recording")
+            .apply { acquire(WAKE_LOCK_MAX_MS) }
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.takeIf { it.isHeld }?.release()
+        wakeLock = null
+    }
+
+    override fun onDestroy() {
+        if (loop.isRunning) loop.stop()
+        tickerJob?.cancel()
+        releaseWakeLock()
+        overlay.close()
+        isRunning = false
+        hub.update { it.copy(recording = false, segmentStartedAt = null) }
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "RecordingService"
+        const val ACTION_START = "dev.localdashcam.START"
+        const val ACTION_STOP = "dev.localdashcam.STOP"
+        const val ACTION_LOCK = "dev.localdashcam.LOCK"
+        private const val WAKE_LOCK_MAX_MS = 12 * 60 * 60 * 1000L
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        /** Solo desde una actividad visible (restricción de Android 14+ para la cámara). */
+        fun start(context: Context) {
+            ContextCompat.startForegroundService(
+                context, Intent(context, RecordingService::class.java).setAction(ACTION_START),
+            )
+        }
+
+        fun stop(context: Context) {
+            if (!isRunning) return
+            context.startService(Intent(context, RecordingService::class.java).setAction(ACTION_STOP))
+        }
+
+        fun lock(context: Context) {
+            if (!isRunning) return
+            context.startService(Intent(context, RecordingService::class.java).setAction(ACTION_LOCK))
+        }
+    }
+}

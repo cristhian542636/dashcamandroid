@@ -3,6 +3,7 @@ package dev.localdashcam
 import android.app.Application
 import dev.localdashcam.data.AppDatabase
 import dev.localdashcam.data.SettingsStore
+import dev.localdashcam.recording.RecorderHub
 
 /**
  * Punto de entrada de la app y contenedor de dependencias manual
@@ -11,6 +12,7 @@ import dev.localdashcam.data.SettingsStore
 class DashcamApp : Application() {
     val database: AppDatabase by lazy { AppDatabase.create(this) }
     val settings: SettingsStore by lazy { SettingsStore(this) }
+    val recorderHub: RecorderHub by lazy { RecorderHub() }
 }
 
 val android.content.Context.app: DashcamApp get() = applicationContext as DashcamApp

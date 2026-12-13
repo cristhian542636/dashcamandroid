@@ -89,3 +89,21 @@ class LoopStoragePolicyTest {
         assertThrows<IllegalArgumentException> { StorageConfig(lockedShareMax = 1.5) }
     }
 }
+
+class BitrateEstimateTest {
+    @Test
+    fun `usa el bitrate del usuario si lo fijo`() {
+        org.junit.jupiter.api.Assertions.assertEquals(
+            12_000_000L,
+            BitrateEstimate.bitsPerSecond(dev.localdashcam.core.model.Resolution.UHD, 12, audio = false),
+        )
+    }
+
+    @Test
+    fun `automatico depende de la resolucion e incluye audio`() {
+        val fhd = BitrateEstimate.bitsPerSecond(dev.localdashcam.core.model.Resolution.FHD, 0, audio = true)
+        val uhd = BitrateEstimate.bitsPerSecond(dev.localdashcam.core.model.Resolution.UHD, 0, audio = true)
+        assertTrue(uhd > fhd)
+        org.junit.jupiter.api.Assertions.assertEquals(20_256_000L, fhd)
+    }
+}
