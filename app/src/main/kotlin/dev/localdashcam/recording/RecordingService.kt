@@ -11,16 +11,24 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import dev.localdashcam.app
 import dev.localdashcam.core.model.VideoProfile
+import dev.localdashcam.data.EventEntity
 import dev.localdashcam.data.LocationPointEntity
+import dev.localdashcam.data.LockReason
 import dev.localdashcam.data.SegmentEntity
 import dev.localdashcam.data.SegmentStatus
 import dev.localdashcam.data.Settings
+import android.media.AudioManager
+import android.media.ToneGenerator
+import dev.localdashcam.core.impact.ImpactEvent
+import dev.localdashcam.core.impact.ImpactKind
+import dev.localdashcam.core.impact.SegmentLockTracker
 import dev.localdashcam.core.metadata.SrtWriter
 import dev.localdashcam.core.metadata.TelemetryFormat
 import dev.localdashcam.core.metadata.TelemetryPoint
 import dev.localdashcam.core.storage.BitrateEstimate
 import dev.localdashcam.core.storage.LoopStoragePolicy
 import dev.localdashcam.storage.ClipStorage
+import dev.localdashcam.sensors.ImpactMonitor
 import dev.localdashcam.sensors.LocationTracker
 import dev.localdashcam.storage.LoopCleaner
 import dev.localdashcam.util.Permissions
@@ -50,6 +58,9 @@ class RecordingService : LifecycleService() {
     private lateinit var loop: SegmentLoop
     private lateinit var cleaner: LoopCleaner
     private lateinit var locationTracker: LocationTracker
+    private lateinit var impactMonitor: ImpactMonitor
+    private val lockTracker = SegmentLockTracker()
+    private var pendingLockReason = LockReason.MANUAL
 
     private var settings = Settings()
     private var bound: BoundCapture? = null
@@ -68,6 +79,9 @@ class RecordingService : LifecycleService() {
         loop = SegmentLoop(this, lifecycleScope, db, storage, loopListener)
         cleaner = LoopCleaner(db, storage)
         locationTracker = LocationTracker(this)
+        impactMonitor = ImpactMonitor(this, settings.impactThresholds) { event ->
+            lifecycleScope.launch { onImpact(event) }
+        }
 
         // Un punto por segundo asociado al segmento en curso.
         lifecycleScope.launch {
@@ -82,6 +96,7 @@ class RecordingService : LifecycleService() {
         lifecycleScope.launch {
             app.settings.settings.collect { new ->
                 if (affectsCapture(settings, new)) reconfigurePending = true
+                if (settings.impactThresholds != new.impactThresholds) impactMonitor.updateThresholds(new.impactThresholds)
                 settings = new
             }
         }
@@ -124,6 +139,8 @@ class RecordingService : LifecycleService() {
             reconfigurePending = true
             loop.start()
             locationTracker.start()
+            impactMonitor.updateThresholds(settings.impactThresholds)
+            impactMonitor.start()
             startTicker()
         }
     }
@@ -140,6 +157,7 @@ class RecordingService : LifecycleService() {
     private fun finishService(reason: String?) {
         tickerJob?.cancel()
         locationTracker.stop()
+        impactMonitor.stop()
         pipeline.unbind()
         bound = null
         releaseWakeLock()
@@ -220,6 +238,9 @@ class RecordingService : LifecycleService() {
 
         override fun onSegmentStarted(segment: SegmentEntity) {
             hub.update { it.copy(recording = true, segmentStartedAt = segment.startedAt) }
+            lockTracker.onSegmentStarted(segment.id)?.let { id ->
+                lifecycleScope.launch(Dispatchers.IO) { db.segments().lock(listOf(id), pendingLockReason) }
+            }
             lifecycleScope.launch { runCleanup() }
         }
 
@@ -257,6 +278,7 @@ class RecordingService : LifecycleService() {
     private fun onLocation(location: android.location.Location) {
         val speed = LocationTracker.speedKmh(location)
         hub.update { it.copy(speedKmh = speed, gpsFix = true) }
+        speed?.let(impactMonitor::onSpeed)
         val segmentId = loop.currentId ?: return
         val point = LocationPointEntity(
             segmentId = segmentId,
@@ -322,7 +344,55 @@ class RecordingService : LifecycleService() {
             if (!isRunning) stopSelf()
             return
         }
-        // Se completa en el paso de impacto (bloquea anterior, actual y siguiente).
+        lifecycleScope.launch { protect(LockReason.MANUAL, EVENT_MANUAL_LOCK, value = null) }
+    }
+
+    private suspend fun onImpact(event: ImpactEvent) {
+        if (!loop.isRunning) return
+        val (reason, type) = when (event.kind) {
+            ImpactKind.IMPACT -> LockReason.IMPACT to "IMPACT"
+            ImpactKind.HARD_BRAKE -> LockReason.HARD_BRAKE to "HARD_BRAKE"
+        }
+        protect(reason, type, event.peakG)
+    }
+
+    /**
+     * Bloquea el segmento anterior, el actual y el siguiente, y registra el evento con
+     * hora, ubicación y velocidad.
+     */
+    private suspend fun protect(reason: LockReason, type: String, value: Double?) {
+        val ids = lockTracker.onEvent(loop.currentId, loop.previousId)
+        pendingLockReason = reason
+        val location = locationTracker.fresh()
+        withContext(Dispatchers.IO) {
+            if (ids.isNotEmpty()) db.segments().lock(ids, reason)
+            db.events().insert(
+                EventEntity(
+                    type = type,
+                    timestamp = System.currentTimeMillis(),
+                    segmentId = loop.currentId ?: loop.previousId,
+                    latitude = location?.latitude,
+                    longitude = location?.longitude,
+                    speedKmh = LocationTracker.speedKmh(location),
+                    value = value,
+                ),
+            )
+        }
+        val text = when (reason) {
+            LockReason.IMPACT -> "Golpe detectado (${"%.1f".format(value ?: 0.0)} g): clips protegidos"
+            LockReason.HARD_BRAKE -> "Frenada brusca: clips protegidos"
+            LockReason.MANUAL -> "Clips protegidos"
+        }
+        hub.banner(text, BannerKind.LOCK)
+        beep()
+    }
+
+    private fun beep() {
+        runCatching {
+            val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP2, 300)
+            lifecycleScope.launch { delay(500); tone.release() }
+        }
     }
 
     // ---------------------------------------------------------------- estado periódico
@@ -369,6 +439,8 @@ class RecordingService : LifecycleService() {
 
     override fun onDestroy() {
         if (loop.isRunning) loop.stop()
+        impactMonitor.stop()
+        locationTracker.stop()
         tickerJob?.cancel()
         releaseWakeLock()
         overlay.close()
@@ -382,6 +454,7 @@ class RecordingService : LifecycleService() {
         const val ACTION_START = "dev.localdashcam.START"
         const val ACTION_STOP = "dev.localdashcam.STOP"
         const val ACTION_LOCK = "dev.localdashcam.LOCK"
+        const val EVENT_MANUAL_LOCK = "MANUAL_LOCK"
         private const val WAKE_LOCK_MAX_MS = 12 * 60 * 60 * 1000L
 
         @Volatile
