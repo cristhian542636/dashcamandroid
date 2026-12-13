@@ -48,7 +48,12 @@ fun AppNav(
             GalleryScreen(onOpen = { nav.navigate(Routes.player(it)) }, onBack = { nav.popBackStack() })
         }
         composable(Routes.PLAYER, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-            PlayerScreen(segmentId = entry.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() })
+            PlayerScreen(
+                segmentId = entry.arguments?.getLong("id") ?: 0L,
+                onBack = { nav.popBackStack() },
+                // Saltar al clip anterior/siguiente sin apilar pantallas.
+                onOpen = { id -> nav.navigate(Routes.player(id)) { popUpTo(Routes.GALLERY) } },
+            )
         }
         composable(Routes.SETTINGS) {
             SettingsScreen(onBack = { nav.popBackStack() }, onPermissions = { nav.navigate(Routes.ONBOARDING) })

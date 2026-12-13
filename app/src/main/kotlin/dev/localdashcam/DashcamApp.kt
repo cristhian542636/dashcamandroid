@@ -4,6 +4,7 @@ import android.app.Application
 import dev.localdashcam.data.AppDatabase
 import dev.localdashcam.data.SettingsStore
 import dev.localdashcam.recording.RecorderHub
+import dev.localdashcam.storage.ClipStorage
 
 /**
  * Punto de entrada de la app y contenedor de dependencias manual
@@ -13,6 +14,7 @@ class DashcamApp : Application() {
     val database: AppDatabase by lazy { AppDatabase.create(this) }
     val settings: SettingsStore by lazy { SettingsStore(this) }
     val recorderHub: RecorderHub by lazy { RecorderHub() }
+    val clipStorage: ClipStorage by lazy { ClipStorage(this) }
 }
 
 val android.content.Context.app: DashcamApp get() = applicationContext as DashcamApp

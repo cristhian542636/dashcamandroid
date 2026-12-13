@@ -80,7 +80,7 @@ class RecordingService : LifecycleService() {
     override fun onCreate() {
         super.onCreate()
         Notifications.createChannels(this)
-        storage = ClipStorage(this)
+        storage = app.clipStorage
         overlay = OverlayRenderer()
         pipeline = CameraPipeline(this, this, overlay)
         loop = SegmentLoop(this, lifecycleScope, db, storage, loopListener)
