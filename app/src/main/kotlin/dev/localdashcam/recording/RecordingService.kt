@@ -16,13 +16,17 @@ import dev.localdashcam.data.LocationPointEntity
 import dev.localdashcam.data.LockReason
 import dev.localdashcam.data.SegmentEntity
 import dev.localdashcam.data.SegmentStatus
+import dev.localdashcam.data.ThermalLogEntity
 import dev.localdashcam.data.Settings
 import android.media.AudioManager
 import android.media.ToneGenerator
 import dev.localdashcam.core.impact.ImpactEvent
 import dev.localdashcam.core.impact.ImpactKind
 import dev.localdashcam.core.impact.SegmentLockTracker
+import android.os.SystemClock
 import dev.localdashcam.core.metadata.SrtWriter
+import dev.localdashcam.core.thermal.ThermalGovernor
+import dev.localdashcam.core.thermal.ThermalStatus
 import dev.localdashcam.core.metadata.TelemetryFormat
 import dev.localdashcam.core.metadata.TelemetryPoint
 import dev.localdashcam.core.storage.BitrateEstimate
@@ -30,6 +34,7 @@ import dev.localdashcam.core.storage.LoopStoragePolicy
 import dev.localdashcam.storage.ClipStorage
 import dev.localdashcam.sensors.ImpactMonitor
 import dev.localdashcam.sensors.LocationTracker
+import dev.localdashcam.sensors.ThermalMonitor
 import dev.localdashcam.storage.LoopCleaner
 import dev.localdashcam.util.Permissions
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +66,8 @@ class RecordingService : LifecycleService() {
     private lateinit var impactMonitor: ImpactMonitor
     private val lockTracker = SegmentLockTracker()
     private var pendingLockReason = LockReason.MANUAL
+    private lateinit var thermalMonitor: ThermalMonitor
+    private val governor = ThermalGovernor(Settings().videoProfile)
 
     private var settings = Settings()
     private var bound: BoundCapture? = null
@@ -79,6 +86,10 @@ class RecordingService : LifecycleService() {
         loop = SegmentLoop(this, lifecycleScope, db, storage, loopListener)
         cleaner = LoopCleaner(db, storage)
         locationTracker = LocationTracker(this)
+        thermalMonitor = ThermalMonitor(this)
+        lifecycleScope.launch {
+            thermalMonitor.status.collect { status -> if (loop.isRunning) applyThermal(status) }
+        }
         impactMonitor = ImpactMonitor(this, settings.impactThresholds) { event ->
             lifecycleScope.launch { onImpact(event) }
         }
@@ -97,6 +108,7 @@ class RecordingService : LifecycleService() {
             app.settings.settings.collect { new ->
                 if (affectsCapture(settings, new)) reconfigurePending = true
                 if (settings.impactThresholds != new.impactThresholds) impactMonitor.updateThresholds(new.impactThresholds)
+                governor.setPreferred(new.videoProfile)
                 settings = new
             }
         }
@@ -134,8 +146,12 @@ class RecordingService : LifecycleService() {
         acquireWakeLock()
         lifecycleScope.launch {
             settings = app.settings.current()
+            governor.setPreferred(settings.videoProfile)
+            thermalMonitor.start()
+            governor.update(thermalMonitor.status.value, SystemClock.elapsedRealtime())
             app.settings.setWasRecording(true)
             markInterruptedSegments()
+            pruneThermalLog()
             reconfigurePending = true
             loop.start()
             locationTracker.start()
@@ -158,6 +174,7 @@ class RecordingService : LifecycleService() {
         tickerJob?.cancel()
         locationTracker.stop()
         impactMonitor.stop()
+        thermalMonitor.stop()
         pipeline.unbind()
         bound = null
         releaseWakeLock()
@@ -215,6 +232,10 @@ class RecordingService : LifecycleService() {
         }
     }
 
+    private suspend fun pruneThermalLog() = withContext(Dispatchers.IO) {
+        db.thermalLog().deleteBefore(System.currentTimeMillis() - THERMAL_LOG_RETENTION_MS)
+    }
+
     // ---------------------------------------------------------------- segmentos
 
     private val loopListener = object : SegmentLoop.Listener {
@@ -267,7 +288,8 @@ class RecordingService : LifecycleService() {
         targetRotation = hub.targetRotation.value,
     )
 
-    private fun effectiveProfile(): VideoProfile = settings.videoProfile
+    /** Calidad elegida por el usuario, reducida si hay un aviso térmico vigente. */
+    private fun effectiveProfile(): VideoProfile = governor.profile
 
     private fun affectsCapture(old: Settings, new: Settings): Boolean =
         old.resolution != new.resolution || old.codec != new.codec ||
@@ -304,6 +326,72 @@ class RecordingService : LifecycleService() {
         if (srt.isNotEmpty()) {
             runCatching { storage.srtFileFor(java.io.File(segment.filePath)).writeText(srt) }
         }
+    }
+
+    // ---------------------------------------------------------------- protección térmica
+
+    private suspend fun applyThermal(status: ThermalStatus) {
+        val decision = governor.update(status, SystemClock.elapsedRealtime())
+        hub.update { it.copy(thermalStatus = status) }
+
+        if (decision.stopRecording) {
+            val msg = "Temperatura crítica del celular: grabación detenida para protegerlo. " +
+                "Sácalo del sol directo y acércalo a la salida del aire acondicionado."
+            logThermalEvent("THERMAL_STOP", status, msg)
+            Notifications.alert(this, "Dashcam detenida por temperatura", msg)
+            stopRecording(msg)
+            return
+        }
+        if (!decision.profileChanged) return
+
+        reconfigurePending = true
+        val msg = if (decision.stepsDown > 0) {
+            "Temperatura alta: grabando en ${decision.profile.label} para enfriar el celular"
+        } else {
+            "Temperatura normal: se vuelve a ${decision.profile.label}"
+        }
+        logThermalEvent("THERMAL", status, msg)
+        hub.banner(msg, BannerKind.WARNING)
+        if (decision.stepsDown > 0) Notifications.alert(this, "Temperatura alta", msg)
+        // CRITICAL se aplica ya; el resto en el próximo segmento (sin cortar el clip actual).
+        if (status >= ThermalStatus.CRITICAL) loop.rotateNow()
+    }
+
+    private suspend fun logThermalEvent(type: String, status: ThermalStatus, details: String) =
+        withContext(Dispatchers.IO) {
+            val location = locationTracker.fresh()
+            db.events().insert(
+                EventEntity(
+                    type = type,
+                    timestamp = System.currentTimeMillis(),
+                    segmentId = loop.currentId ?: loop.previousId,
+                    latitude = location?.latitude,
+                    longitude = location?.longitude,
+                    speedKmh = LocationTracker.speedKmh(location),
+                    value = status.ordinal.toDouble(),
+                    details = details,
+                ),
+            )
+        }
+
+    /** Cada 30 s: temperatura, estado térmico y batería, para ajustar la política después. */
+    private fun logThermalSample() {
+        val battery = thermalMonitor.battery()
+        val status = thermalMonitor.status.value
+        hub.update { it.copy(batteryTempC = battery.temperatureC, thermalStatus = status) }
+        val entry = ThermalLogEntity(
+            timestamp = System.currentTimeMillis(),
+            batteryTempC = battery.temperatureC,
+            thermalStatus = status.ordinal,
+            headroom = thermalMonitor.headroom(),
+            batteryPercent = battery.percent,
+            charging = battery.charging,
+            profile = bound?.profile?.label,
+            recording = loop.isRunning,
+        )
+        lifecycleScope.launch(Dispatchers.IO) { db.thermalLog().insert(entry) }
+        // La recuperación gradual necesita "ticks" aunque el estado no cambie.
+        if (loop.isRunning) lifecycleScope.launch { applyThermal(status) }
     }
 
     // ---------------------------------------------------------------- bucle de almacenamiento
@@ -413,6 +501,7 @@ class RecordingService : LifecycleService() {
         val speed = LocationTracker.speedKmh(fresh)
         if (fresh == null) hub.update { it.copy(gpsFix = false, speedKmh = null) }
         overlay.text.set(TelemetryFormat.overlayLine(System.currentTimeMillis(), speed))
+        if (n % 30 == 0) logThermalSample()
 
         if (n % 5 == 0 && loop.isRunning) {
             val s = hub.state.value
@@ -441,6 +530,7 @@ class RecordingService : LifecycleService() {
         if (loop.isRunning) loop.stop()
         impactMonitor.stop()
         locationTracker.stop()
+        thermalMonitor.stop()
         tickerJob?.cancel()
         releaseWakeLock()
         overlay.close()
@@ -455,6 +545,7 @@ class RecordingService : LifecycleService() {
         const val ACTION_STOP = "dev.localdashcam.STOP"
         const val ACTION_LOCK = "dev.localdashcam.LOCK"
         const val EVENT_MANUAL_LOCK = "MANUAL_LOCK"
+        private const val THERMAL_LOG_RETENTION_MS = 30L * 24 * 60 * 60 * 1000
         private const val WAKE_LOCK_MAX_MS = 12 * 60 * 60 * 1000L
 
         @Volatile

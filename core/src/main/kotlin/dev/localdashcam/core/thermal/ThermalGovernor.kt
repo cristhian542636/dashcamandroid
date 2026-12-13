@@ -49,6 +49,9 @@ class ThermalGovernor(
     private var lastProfile: VideoProfile = preferred
     private var recoverCandidateSinceMs: Long? = null
 
+    /** Perfil vigente según la última actualización. */
+    val profile: VideoProfile get() = profileFor(currentSteps)
+
     fun setPreferred(profile: VideoProfile) {
         preferred = profile
         lastProfile = profileFor(currentSteps)

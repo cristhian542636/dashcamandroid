@@ -21,8 +21,10 @@ class ThermalGovernorTest {
     @Test
     fun `severe baja un escalon y critical dos`() {
         val g = ThermalGovernor(VideoProfile.UHD30)
+        assertEquals(VideoProfile.UHD30, g.profile)
         val severe = g.update(ThermalStatus.SEVERE, 0)
         assertEquals(VideoProfile.FHD30, severe.profile)
+        assertEquals(VideoProfile.FHD30, g.profile)
         assertTrue(severe.profileChanged)
         assertEquals(VideoProfile.FHD24, g.update(ThermalStatus.CRITICAL, 1).profile)
     }

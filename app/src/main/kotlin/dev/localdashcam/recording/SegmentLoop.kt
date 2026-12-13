@@ -76,6 +76,11 @@ class SegmentLoop(
         if (r != null) r.stop() else if (currentId == null) listener.onLoopStopped(reason)
     }
 
+    /** Cierra el segmento actual ya y empieza otro (p. ej. para aplicar una reducción térmica urgente). */
+    fun rotateNow() {
+        if (running) recording?.stop()
+    }
+
     @SuppressLint("MissingPermission") // el servicio verifica RECORD_AUDIO antes de pedir audio
     private suspend fun startNext() {
         if (!running) {
