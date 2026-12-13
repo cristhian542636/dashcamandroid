@@ -1,24 +1,79 @@
 # Dashcam Local
 
-App Android de dashcam con IA, **local-first**: todo el video y los datos se quedan en el celular.
-Probada contra Samsung Galaxy S25 Ultra (Android 15, One UI 7).
+App Android de dashcam, **local-first**: todo el video, el GPS y los registros se quedan en el
+celular. Pensada para un Samsung Galaxy S25 Ultra (Android 15, One UI 7) montado en el auto
+mientras manejas, con el aire acondicionado encendido.
 
-> Estado: **Fase 1 en desarrollo** (dashcam base). La Fase 2 (IA en el dispositivo) viene después.
+> Estado: **Fase 1 completa (dashcam base)**. La Fase 2 (IA en el dispositivo) viene después.
+
+## Qué hace (Fase 1)
+
+- Graba de forma continua con la cámara principal trasera en **segmentos de 1 minuto**.
+  1080p30 por defecto, 4K30 opcional, códec H.264 o H.265 y audio de la cabina (se puede apagar).
+- **Grabación en bucle**: al pasar el límite (32 GB por defecto) borra los clips más antiguos
+  que no estén protegidos. Los protegidos pueden ocupar hasta el 25% y nunca se borran solos.
+- **Golpes y frenadas bruscas** (acelerómetro + GPS): protege el clip anterior, el actual y el
+  siguiente, suena un aviso y registra el evento (hora, ubicación, velocidad, fuerza en g).
+  También hay un botón **Proteger** en la pantalla y en la notificación.
+- **Metadatos**: un punto GPS por segundo en la base de datos, un `.srt` (subtítulos) junto a
+  cada clip y, opcionalmente, fecha, hora y velocidad dibujadas dentro del video.
+- **Protección térmica**: baja la calidad solo ante avisos reales del sistema (estado térmico
+  SEVERE o CRITICAL de Android), detiene en EMERGENCY y te avisa. Registra la temperatura cada
+  30 s (exportable a CSV desde Ajustes).
+- **Servicio en primer plano** con notificación fija (Proteger / Detener). Si Android lo mata,
+  te avisa y la grabación se reanuda sola al volver a abrir la app.
+- Galería con filtro de protegidos, reproductor, exportar a la Galería de Samsung y compartir.
+- Pantalla encendida, **atenuada al mínimo** o apagada (la grabación sigue en todos los casos).
+
+## Privacidad
+
+- Los clips se guardan en la carpeta privada de la app
+  (`Android/data/dev.localdashcam/files/Movies/clips`). No aparecen en la Galería ni se
+  sincronizan con OneDrive / Samsung Cloud. **Se borran si desinstalas la app.**
+- La app no tiene permiso de Internet y el respaldo en la nube está desactivado.
+- "Exportar a Galería" copia el clip a `Movies/DashcamLocal`. Desde ahí la Galería podría
+  sincronizarlo si tienes la sincronización activada.
 
 ## Estructura
 
 ```
-core/   Lógica pura en Kotlin/JVM (impacto, bucle de almacenamiento, térmico). Pruebas unitarias.
-app/    App Android: servicio en primer plano, CameraX, Room, Compose.
+core/   Lógica pura en Kotlin/JVM, con pruebas unitarias:
+        bucle de almacenamiento, detector de impacto, bloqueo de segmentos,
+        política térmica, formato de metadatos/SRT.
+app/    App Android:
+        recording/  servicio, cámara (CameraX), segmentos, superposición, notificaciones
+        sensors/    GPS, acelerómetro, estado térmico
+        storage/    carpeta de clips, limpieza en bucle, exportar/compartir
+        data/       Room (clips, GPS, eventos, temperaturas) y ajustes (DataStore)
+        ui/         pantallas en Compose: grabación, galería, reproductor, ajustes, permisos
 ```
+
+### Librerías y por qué
+
+| Librería | Motivo |
+|---|---|
+| CameraX (core, camera2, lifecycle, video, view, effects) | API de cámara estable; graba MP4, permite elegir H.264/H.265 y dibuja la superposición dentro del video. |
+| lifecycle-service | Que la cámara viva en el servicio y siga grabando con la pantalla apagada. |
+| Room + KSP | Base de datos tipada para clips, puntos GPS, eventos y registro térmico. |
+| DataStore Preferences | Ajustes clave-valor sin tablas. |
+| Compose + Material3 + Navigation | Interfaz declarativa y navegación simple entre 5 pantallas. |
+| Media3 ExoPlayer | Reproductor robusto, con los `.srt` como subtítulos. |
+| Coroutines | Concurrencia simple para segmentos, limpieza y sensores. |
+| `LocationManager` (del sistema) | GPS a 1 Hz sin depender de Google Play Services. |
+| JUnit 5 | Pruebas de la lógica pura. |
 
 ## Compilar
 
-Requisitos: JDK 17 o superior y Android SDK con la plataforma 37.2 (Android Studio la instala sola).
+Requisitos: JDK 17 o superior y el Android SDK con la plataforma **37.2** (Android Studio la
+instala sola al abrir el proyecto). La app apunta a Android 15 (`targetSdk 35`, `minSdk 29`).
+
+Pruebas unitarias:
 
 ```bash
 ./gradlew :core:test
 ```
+
+APK de depuración:
 
 ```bash
 ./gradlew :app:assembleDebug
@@ -26,15 +81,142 @@ Requisitos: JDK 17 o superior y Android SDK con la plataforma 37.2 (Android Stud
 
 El APK queda en `app/build/outputs/apk/debug/app-debug.apk`.
 
+Sin Android Studio, la plataforma se instala con:
+
+```bash
+sdkmanager "platforms;android-37.2" "build-tools;37.0.0" "platform-tools"
+```
+
 ## Instalar por USB
 
-1. En el celular: **Ajustes → Acerca del teléfono → Información de software**, toca 7 veces
-   "Número de compilación" para activar las opciones de desarrollador.
+1. En el celular: **Ajustes → Acerca del teléfono → Información de software** y toca 7 veces
+   **Número de compilación** para activar las Opciones de desarrollador.
 2. **Ajustes → Opciones de desarrollador → Depuración por USB**: activar.
-3. Conecta el cable y acepta la huella RSA en el celular.
+3. Conecta el cable USB-C y acepta la huella RSA en el celular.
 
 ```bash
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-(Las secciones de configuración de Samsung, Rutinas y prueba en el auto se completan al cerrar la Fase 1.)
+## Primer uso
+
+Al abrir la app aparece **Configuración inicial**:
+
+1. **Cámara** (obligatoria), **Micrófono**, **Ubicación precisa** ("Mientras la app está en
+   uso" + "Ubicación precisa") y **Notificaciones**.
+2. **Sin restricción de batería**: acepta "Permitir" en el diálogo.
+3. Sigue los pasos de Samsung de la sección siguiente.
+
+Luego, en **Ajustes** revisa la resolución, el códec, el espacio máximo y el modo de pantalla.
+
+## Configuración de Samsung (One UI 7)
+
+Samsung cierra agresivamente las apps en segundo plano. Para que no corte la grabación:
+
+1. **Batería sin restricciones**: Ajustes → Aplicaciones → Dashcam Local → Batería →
+   **Sin restricciones**. (También desde la app: Ajustes → Permisos y batería → "Abrir
+   información de la app").
+2. **Que nunca se suspenda**: Ajustes → Batería → **Límites de uso en segundo plano**:
+   - desactiva **Poner apps sin usar en suspensión**;
+   - en **Apps que nunca se suspenden**, agrega **Dashcam Local**.
+3. **Notificaciones**: deja activado el canal "Grabación" (es la notificación fija con
+   Proteger/Detener).
+4. Opcional: Ajustes → Mantenimiento del dispositivo → **Reinicio automático**. Si está
+   activado, configura un horario en que no manejes.
+
+## Rutina de Samsung: abrir la dashcam al subir al auto
+
+Android 14+ no deja que un servicio de cámara arranque solo desde segundo plano. Por eso la
+app tiene que **abrirse**: a mano o con una Rutina. Al abrirse, si está activado
+**Ajustes → Empezar a grabar al abrir la app** (viene activado), empieza a grabar.
+
+1. Ajustes → **Modos y Rutinas** → pestaña **Rutinas** → **+**.
+2. **Si**: elige una de las dos opciones:
+   - **Dispositivo Bluetooth** → conectado → elige el Bluetooth de tu auto; o
+   - **Estado de carga** → **Cargando** (si usas el cargador solo en el auto).
+3. **Entonces**: **Apps** → **Abrir una app** → **Dashcam Local**.
+4. Guarda la rutina con un nombre como "Dashcam".
+
+Notas:
+- Si el celular está bloqueado, la app aparece sobre la pantalla de bloqueo y empieza a grabar
+  igual.
+- La rutina no detiene la grabación. Desconectar el Bluetooth o el cargador **no** la corta:
+  sigue grabando aunque estés detenido en el tráfico. Se detiene con el botón Detener (en la
+  app o en la notificación).
+
+## Cómo probarla en el auto
+
+Haz las pruebas de impacto y frenada **solo en un lugar seguro y vacío**. Nunca manipules el
+celular mientras manejas.
+
+### 1. Prueba en casa (5 minutos)
+1. Abre la app y graba 3 minutos apuntando a la calle o a un reloj.
+2. Detén y entra a **Galería**: deben aparecer 3 clips de ~1 minuto.
+3. Abre uno: se debe ver la fecha/hora abajo a la izquierda. Con GPS, también la velocidad
+   (y los subtítulos del `.srt`).
+4. Prueba **Exportar a Galería** y **Compartir** con un clip.
+
+### 2. Montaje
+- Celular **en horizontal**, cámara despejada, lejos del sol directo y cerca de la salida
+  del aire acondicionado. Cargador conectado.
+
+### 3. Viaje normal (20–30 minutos)
+- Verifica que la notificación "Dashcam grabando" esté siempre visible.
+- Al volver, revisa en la galería que no falten minutos.
+- **Mide el hueco entre clips**: reproduce el final de un clip y el inicio del siguiente y
+  compara la hora dibujada en el video. Anota cuántos segundos se pierden (se espera entre
+  0,3 y 1 s).
+- Prueba los tres modos de pantalla (Ajustes → Pantalla e inicio).
+
+### 4. Frenada brusca (lugar vacío)
+- A unos 40 km/h, frena fuerte. Debe sonar un pitido y aparecer "Frenada brusca: clips
+  protegidos". En la galería (filtro **Protegidos**) deben quedar protegidos el clip
+  anterior, el actual y el siguiente.
+- Si no salta, baja "Frenada brusca" en Ajustes (p. ej. 0,5 g). Si salta en curvas o
+  baches, súbelo o aumenta el tiempo sostenido.
+
+### 5. Golpe simulado (auto detenido)
+- Con el auto estacionado, da un golpe seco con la palma al soporte. Para probar sin golpear
+  fuerte, baja temporalmente "Golpe" a 1,5 g y vuelve luego al valor anterior (2,5 g).
+
+### 6. Bucle de almacenamiento
+- Pon el espacio máximo en **8 GB** y graba en 4K (~350–420 MB/min). A los ~20 minutos deben
+  empezar a desaparecer los clips más antiguos **sin proteger**, y los protegidos deben
+  quedar. Luego devuelve el límite a 32 GB.
+
+### 7. Temperatura
+- En un día caluroso, si Android emite un aviso térmico verás "Temperatura alta: grabando en …".
+- Ajustes → **Exportar registro de temperaturas (CSV)** y envíamelo para ajustar la política.
+
+### 8. Recuperación
+- Mientras graba: Ajustes del celular → Aplicaciones → Dashcam Local → **Forzar detención**.
+- Vuelve a abrir la app: debe mostrar "Grabación reanudada" y seguir grabando. El clip
+  interrumpido aparece marcado como dañado.
+
+### 9. Rutina
+- Configura la Rutina, apaga el Bluetooth y enciéndelo de nuevo en el auto: la app debe
+  abrirse y empezar a grabar (también con el celular bloqueado).
+
+### Registros técnicos (opcional)
+
+Con el cable conectado:
+
+```bash
+adb logcat -s RecordingService SegmentLoop CameraPipeline LoopCleaner OverlayRenderer
+```
+
+### Qué contarme después de probar
+- Segundos perdidos entre clips.
+- Falsos positivos o golpes/frenadas no detectados (con los umbrales que usaste).
+- El CSV de temperaturas y si viste avisos térmicos.
+- Cualquier corte de la grabación (hora aproximada) y en qué modo de pantalla estabas.
+
+## Limitaciones conocidas
+
+- Entre segmentos se pierde una fracción de segundo (opción A: CameraX). Si molesta, se puede
+  cambiar la grabación por un codificador propio sin huecos.
+- Los cambios de calidad (ajustes o temperatura) se aplican en el siguiente clip. En
+  temperatura CRITICAL se aplican de inmediato.
+- Abrir o cerrar la app mientras graba reconecta la vista previa. Puede notarse un salto breve
+  en el video en ese momento; revísalo en la prueba 3.
+- La app está fija en horizontal y la orientación del video se toma al empezar a grabar.

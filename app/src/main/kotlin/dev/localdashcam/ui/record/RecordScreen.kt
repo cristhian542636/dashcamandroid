@@ -1,7 +1,7 @@
 package dev.localdashcam.ui.record
 
-import android.app.Activity
 import android.view.WindowManager
+import androidx.activity.compose.LocalActivity
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -200,7 +200,7 @@ private fun StatusBar(state: RecorderState, now: Long, modifier: Modifier) {
         state.batteryTempC?.let {
             val hot = state.thermalStatus >= ThermalStatus.SEVERE
             Text(
-                String.format("%.0f °C", it) + if (state.thermalStatus > ThermalStatus.NONE) " (${state.thermalStatus.name})" else "",
+                String.format(java.util.Locale.getDefault(), "%.0f °C", it) + if (state.thermalStatus > ThermalStatus.NONE) " (${state.thermalStatus.name})" else "",
                 color = if (hot) RecordRed else Color.White,
             )
         }
@@ -281,7 +281,7 @@ private fun DimView(state: RecorderState, now: Long, onWake: () -> Unit) {
 /** Ajusta el brillo solo de esta ventana (null = el del sistema). */
 @Composable
 private fun WindowBrightness(level: Float?) {
-    val activity = LocalContext.current as? Activity ?: return
+    val activity = LocalActivity.current ?: return
     DisposableEffect(level) {
         val window = activity.window
         window.attributes = window.attributes.apply {
