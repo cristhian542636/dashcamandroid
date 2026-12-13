@@ -1,9 +1,16 @@
 package dev.localdashcam
 
 import android.app.Application
+import dev.localdashcam.data.AppDatabase
+import dev.localdashcam.data.SettingsStore
 
 /**
- * Punto de entrada de la app. Más adelante actúa como contenedor de dependencias
- * manual (base de datos, ajustes, repositorios) para no necesitar un framework de DI.
+ * Punto de entrada de la app y contenedor de dependencias manual
+ * (sin framework de DI: son pocas piezas y así se lee fácil).
  */
-class DashcamApp : Application()
+class DashcamApp : Application() {
+    val database: AppDatabase by lazy { AppDatabase.create(this) }
+    val settings: SettingsStore by lazy { SettingsStore(this) }
+}
+
+val android.content.Context.app: DashcamApp get() = applicationContext as DashcamApp
