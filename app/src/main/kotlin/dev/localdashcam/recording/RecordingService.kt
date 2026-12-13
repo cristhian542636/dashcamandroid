@@ -11,12 +11,17 @@ import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import dev.localdashcam.app
 import dev.localdashcam.core.model.VideoProfile
+import dev.localdashcam.data.LocationPointEntity
 import dev.localdashcam.data.SegmentEntity
 import dev.localdashcam.data.SegmentStatus
 import dev.localdashcam.data.Settings
+import dev.localdashcam.core.metadata.SrtWriter
+import dev.localdashcam.core.metadata.TelemetryFormat
+import dev.localdashcam.core.metadata.TelemetryPoint
 import dev.localdashcam.core.storage.BitrateEstimate
 import dev.localdashcam.core.storage.LoopStoragePolicy
 import dev.localdashcam.storage.ClipStorage
+import dev.localdashcam.sensors.LocationTracker
 import dev.localdashcam.storage.LoopCleaner
 import dev.localdashcam.util.Permissions
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +49,7 @@ class RecordingService : LifecycleService() {
     private lateinit var pipeline: CameraPipeline
     private lateinit var loop: SegmentLoop
     private lateinit var cleaner: LoopCleaner
+    private lateinit var locationTracker: LocationTracker
 
     private var settings = Settings()
     private var bound: BoundCapture? = null
@@ -61,6 +67,12 @@ class RecordingService : LifecycleService() {
         pipeline = CameraPipeline(this, this, overlay)
         loop = SegmentLoop(this, lifecycleScope, db, storage, loopListener)
         cleaner = LoopCleaner(db, storage)
+        locationTracker = LocationTracker(this)
+
+        // Un punto por segundo asociado al segmento en curso.
+        lifecycleScope.launch {
+            locationTracker.location.collect { location -> if (location != null) onLocation(location) }
+        }
 
         // La actividad conecta/desconecta su vista previa.
         lifecycleScope.launch {
@@ -111,6 +123,7 @@ class RecordingService : LifecycleService() {
             markInterruptedSegments()
             reconfigurePending = true
             loop.start()
+            locationTracker.start()
             startTicker()
         }
     }
@@ -126,6 +139,7 @@ class RecordingService : LifecycleService() {
 
     private fun finishService(reason: String?) {
         tickerJob?.cancel()
+        locationTracker.stop()
         pipeline.unbind()
         bound = null
         releaseWakeLock()
@@ -210,6 +224,7 @@ class RecordingService : LifecycleService() {
         }
 
         override fun onSegmentFinished(segment: SegmentEntity) {
+            lifecycleScope.launch { writeSrt(segment) }
             if (segment.status == SegmentStatus.CORRUPT) {
                 hub.banner("Un segmento no se guardó bien", BannerKind.WARNING)
             }
@@ -236,6 +251,38 @@ class RecordingService : LifecycleService() {
     private fun affectsCapture(old: Settings, new: Settings): Boolean =
         old.resolution != new.resolution || old.codec != new.codec ||
             old.bitrateMbps != new.bitrateMbps || old.overlayEnabled != new.overlayEnabled
+
+    // ---------------------------------------------------------------- GPS y metadatos
+
+    private fun onLocation(location: android.location.Location) {
+        val speed = LocationTracker.speedKmh(location)
+        hub.update { it.copy(speedKmh = speed, gpsFix = true) }
+        val segmentId = loop.currentId ?: return
+        val point = LocationPointEntity(
+            segmentId = segmentId,
+            timestamp = System.currentTimeMillis(), // mismo reloj que el inicio del segmento
+            latitude = location.latitude,
+            longitude = location.longitude,
+            speedKmh = speed,
+            accuracyM = if (location.hasAccuracy()) location.accuracy else null,
+            bearingDeg = if (location.hasBearing()) location.bearing else null,
+        )
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { db.locations().insert(point) } // el segmento pudo borrarse justo ahora
+        }
+    }
+
+    /** Subtítulos .srt junto al clip, con hora, velocidad y coordenadas. */
+    private suspend fun writeSrt(segment: SegmentEntity) = withContext(Dispatchers.IO) {
+        val end = segment.endedAt ?: return@withContext
+        val points = db.locations().forSegment(segment.id).map {
+            TelemetryPoint(it.timestamp, it.latitude, it.longitude, it.speedKmh)
+        }
+        val srt = SrtWriter.build(segment.startedAt, end, points)
+        if (srt.isNotEmpty()) {
+            runCatching { storage.srtFileFor(java.io.File(segment.filePath)).writeText(srt) }
+        }
+    }
 
     // ---------------------------------------------------------------- bucle de almacenamiento
 
@@ -292,9 +339,17 @@ class RecordingService : LifecycleService() {
     }
 
     private fun onTick(n: Int) {
+        val fresh = locationTracker.fresh()
+        val speed = LocationTracker.speedKmh(fresh)
+        if (fresh == null) hub.update { it.copy(gpsFix = false, speedKmh = null) }
+        overlay.text.set(TelemetryFormat.overlayLine(System.currentTimeMillis(), speed))
+
         if (n % 5 == 0 && loop.isRunning) {
             val s = hub.state.value
-            Notifications.updateRecording(this, "${s.profileLabel} · ${s.codecLabel}${if (s.audio) " · audio" else ""}")
+            val gps = s.speedKmh?.let { TelemetryFormat.speed(it) } ?: "sin GPS"
+            Notifications.updateRecording(
+                this, "${s.profileLabel} · ${s.codecLabel}${if (s.audio) " · audio" else ""} · $gps",
+            )
         }
     }
 
