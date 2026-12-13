@@ -17,7 +17,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-enum class ScreenMode { NORMAL, DIM }
+/**
+ * NORMAL: pantalla encendida con brillo normal. DIM: encendida pero atenuada al mínimo.
+ * SYSTEM: no se fuerza nada; la pantalla se apaga sola y la grabación sigue.
+ */
+enum class ScreenMode(val label: String) {
+    NORMAL("Encendida"),
+    DIM("Atenuada al mínimo"),
+    SYSTEM("Se apaga sola (según el sistema)"),
+}
 
 data class Settings(
     val resolution: Resolution = Resolution.FHD,
