@@ -133,7 +133,11 @@ class RecordingService : LifecycleService() {
 
     private fun startRecording() {
         // isRunning se marca de inmediato: evita un doble arranque mientras el primero se prepara.
-        if (isRunning || loop.isRunning) return
+        if (isRunning || loop.isRunning) {
+            // Cada startForegroundService() exige su startForeground(), aunque ya esté en marcha.
+            promoteToForeground()
+            return
+        }
         if (!Permissions.hasCamera(this)) {
             Log.w(TAG, "Sin permiso de cámara")
             stopSelf()
