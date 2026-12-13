@@ -538,6 +538,7 @@ class RecordingService : LifecycleService() {
         thermalMonitor.stop()
         tickerJob?.cancel()
         releaseWakeLock()
+        pipeline.unbind() // liberar la cámara antes de cerrar el efecto de superposición
         overlay.close()
         isRunning = false
         hub.update { it.copy(recording = false, segmentStartedAt = null) }
