@@ -15,8 +15,8 @@ android {
         applicationId = "dev.localdashcam"
         minSdk = 29
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
 
         // El S25 Ultra (y casi todo Android actual) es arm64; así el APK no carga librerías nativas de más.
         ndk {

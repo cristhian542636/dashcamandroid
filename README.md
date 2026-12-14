@@ -36,8 +36,8 @@ mientras manejas, con el aire acondicionado encendido.
 - Para evitar falsos avisos: solo cuenta lo que está en el trapecio de tu carril, exige que se
   acerque a más de 5,4 km/h, que tú vayas a más de 15 km/h (ajustable), 3 cuadros seguidos y
   5 s entre avisos. El tiempo a colisión sale de cómo crece la caja en el último segundo.
-- **La grabación nunca espera a la IA**: la IA corre en su propio hilo con cuadros pequeños
-  (640×360) y descarta los que no alcanza a procesar. Máximo 12 cuadros/s; 5 con aviso térmico
+- **La grabación nunca espera a la IA**: la IA corre en su propio hilo con cuadros de 1280×720
+  (desde la Fase 3, para leer señales lejanas; YOLO trabaja a 640×384) y descarta los que no alcanza a procesar. Máximo 12 cuadros/s; 5 con aviso térmico
   MODERATE y en pausa desde CRITICAL. Si la cámara no admite IA junto con la calidad de video
   elegida, se apaga la IA antes que bajar la calidad.
 - Cada aviso queda en la base de datos (tipo, hora, lugar, velocidad, TTC, distancia) asociado
@@ -47,6 +47,45 @@ mientras manejas, con el aire acondicionado encendido.
 - **Pantalla de rendimiento** (Ajustes → Rendimiento de la IA): fps de la IA, tiempo por cuadro,
   GPU/CPU, estado térmico, temperatura de la batería (gráfico de 2 h), consumo en mA/W y en %/hora.
 
+## Qué hace (Fase 3: más avisos, viajes, informe, señales y patentes)
+
+**Más avisos al manejar** (cada uno se puede apagar en Ajustes → *Más avisos al manejar*):
+- **Salida de carril** (sobre 60 km/h, ajustable): detecta las líneas pintadas y avisa con dos
+  tonos si te vas sobre una sin querer. Un cambio de carril completo no avisa dos veces; 10 s
+  entre avisos.
+- **Semáforo en verde**: si estás detenido frente a un semáforo en rojo y cambia a verde sin que
+  arranques, suena un "ding-dong" suave.
+- **El auto de adelante avanzó**: detenido detrás de otro auto, si este se aleja y tú sigues
+  quieto, avisa. Una vez por detención.
+- **Límite de velocidad por señales** (señal R-30 de Perú, 15 a 120 km/h, con "KPH" o "km/h"): la
+  app busca anillos rojos a la derecha y arriba del camino, lee el número y muestra **el límite
+  vigente en una señal redonda** arriba a la derecha. Si vas por encima del límite **más 5 km/h**
+  (ajustable 0–15) durante 3 s, suena un aviso y queda el evento *Exceso de velocidad*. Vuelve a
+  avisar solo después de bajar del límite. El límite se olvida tras 3 km sin ver otra señal.
+
+**Viajes** (botón con el ícono de ruta en la pantalla de grabación):
+- Cada vez que grabas se arma un viaje con distancia, duración en movimiento, velocidad media y
+  máxima. Si paras menos de 5 minutos (un grifo, un semáforo largo), sigue siendo el mismo viaje.
+- El recorrido se dibuja **sin mapa** (la app no tiene Internet), coloreado por velocidad, con los
+  eventos marcados. Se puede hacer zoom y tocar un evento. El botón *Mapa* abre ese punto en
+  Google Maps (es la única forma en que una ubicación sale del celular, y solo si tú lo tocas).
+
+**Informe de incidente (PDF)** (en cada evento, en el viaje o en el reproductor):
+- Fecha, hora, lugar, velocidad, gráfico de velocidad de ±30 s, tres fotos del momento (−2 s,
+  0 s, +2 s), el tramo del recorrido, las patentes leídas y la lista de clips con su **huella
+  SHA-256** para demostrar que el video no se modificó.
+- Se comparte como PDF solo o como ZIP con el PDF y los clips.
+
+**Patentes** (solo en eventos, nunca en vivo):
+- Después de un golpe, frenada brusca, aviso de colisión o bloqueo manual, cuando los clips ya se
+  cerraron, la app revisa ±10 s a 4 cuadros/s, busca patentes y las lee. Junta las lecturas de
+  varios cuadros y valida el formato peruano: **ABC-123**, **A1B-234** y motos **1234-5A**
+  (corrige confusiones típicas como O/0).
+- Corre en un hilo de baja prioridad y se pausa si el celular está caliente. Tarda del orden de
+  un minuto por evento.
+- En el reproductor se ven las patentes con su recorte y cuántos cuadros coincidieron. Hay un
+  botón para leerlas a mano en cualquier evento (o volver a leerlas).
+
 ## Privacidad
 
 - Los clips se guardan en la carpeta privada de la app
@@ -55,6 +94,12 @@ mientras manejas, con el aire acondicionado encendido.
 - La app no tiene permiso de Internet y el respaldo en la nube está desactivado.
 - El modelo de IA va dentro del APK y analiza los cuadros en memoria: no se guardan imágenes
   aparte ni se envía nada. Se quitó de LiteRT el módulo que descarga modelos desde Google Play.
+- Fase 3: el recorrido se dibuja sin mapa y sin Internet. Solo el botón *Mapa* manda un punto a
+  Google Maps, y solo cuando lo tocas. El PDF y el ZIP se crean en la carpeta privada y salen
+  del celular solo si tú los compartes.
+- **Las patentes son datos personales de terceros.** Se leen solo alrededor de eventos, se guardan
+  solo en el celular (recortes en la carpeta privada de la app) y conviene compartirlas solo para
+  un reclamo al seguro o una denuncia. Se puede apagar en Ajustes → *Patentes*.
 - "Exportar a Galería" copia el clip a `Movies/DashcamLocal`. Desde ahí la Galería podría
   sincronizarlo si tienes la sincronización activada.
 
@@ -65,17 +110,24 @@ core/   Lógica pura en Kotlin/JVM, con pruebas unitarias:
         bucle de almacenamiento, detector de impacto, bloqueo de segmentos,
         política térmica, formato de metadatos/SRT, y en la Fase 2:
         preproceso de cuadros, decodificación YOLO, seguimiento, colisión
-        frontal, sonido del aviso y consumo de batería.
+        frontal, sonido del aviso y consumo de batería; en la Fase 3: viajes,
+        proyección del recorrido, carril, semáforo/auto que avanza, señales de
+        velocidad (anillos rojos y límite vigente) y formato de patentes de Perú.
 app/    App Android:
         recording/  servicio, cámara (CameraX), segmentos, superposición, notificaciones
-        ai/         modelo YOLO11n (LiteRT) y el analizador de cuadros
+        ai/         modelo YOLO11n (LiteRT), clasificador de señales y el analizador de cuadros
+        trips/      viajes a partir del GPS
+        report/     informe de incidente en PDF
+        plates/     lectura de patentes sobre los clips de un evento (ONNX Runtime)
         alert/      sonido del aviso de colisión
         sensors/    GPS, acelerómetro, estado térmico
         storage/    carpeta de clips, limpieza en bucle, exportar/compartir
         data/       Room (clips, GPS, eventos, temperaturas) y ajustes (DataStore)
         ui/         pantallas en Compose: grabación, galería, reproductor, ajustes, permisos,
                     rendimiento
-tools/  Exportación reproducible del modelo (export_model.sh, verify_model.py)
+tools/  Exportación reproducible del modelo (export_model.sh, verify_model.py),
+        entrenamiento del clasificador de señales (speed_signs/) y descarga de los
+        modelos de patentes (plates/fetch_models.sh)
 ```
 
 ### Librerías y por qué
@@ -92,6 +144,8 @@ tools/  Exportación reproducible del modelo (export_model.sh, verify_model.py)
 | `LocationManager` (del sistema) | GPS a 1 Hz sin depender de Google Play Services. |
 | LiteRT 2.4 (+ litert-gpu) | Motor de IA de Google para Android: corre el modelo en la GPU (FP16) con respaldo a CPU, sin red. |
 | YOLO11n (Ultralytics) | Detector pequeño (2,6 M parámetros) y preciso para COCO; exportado a 640×384 para el cuadro 16:9. |
+| ONNX Runtime Android 1.32 | Solo para patentes: corre los modelos ONNX tal como se publican (el detector trae la NMS dentro del grafo y no se convierte bien a LiteRT). CPU, sin red. |
+| `PdfDocument` / `PdfRenderer` (del sistema) | Crear y previsualizar el informe sin librerías externas. |
 | JUnit 5 | Pruebas de la lógica pura. |
 
 ## Compilar
@@ -275,13 +329,55 @@ reproductor, el evento con TTC, distancia y velocidad.
 **15. Calor y batería.** Después de 30–60 minutos mira la pantalla de rendimiento: estado
 térmico, temperatura y %/hora (con y sin cargador). Si la IA se pausa por calor, cuéntamelo.
 
+### Fase 3: avisos, viajes, informe, señales y patentes
+
+**16. Señales de velocidad (en casa).** Con *Modo depuración* activado, apunta la cámara a la foto
+de las señales en otra pantalla o impresa: cada anillo rojo debe tener un cuadro blanco con el
+número leído y el porcentaje (p. ej. `40 97%`). Después de dos lecturas iguales aparece la señal
+redonda con el límite arriba a la derecha.
+
+**17. Señales en la calle (20–30 minutos).** Maneja por calles con señales de velocidad máxima.
+Anota cuántas viste tú y cuántas leyó la app (la señal redonda cambia), y si leyó alguna mal.
+Pasar sobre el límite + 5 km/h por 3 s debe hacer sonar **tres pitidos cortos**; la señal se pone
+roja. Con el modo depuración apagado. **No aceleres para probarlo si no es seguro.**
+
+**18. Salida de carril (autopista, más de 60 km/h).** Acércate despacio a la línea de tu carril sin
+poner la direccional: deben sonar **dos tonos graves**. Un cambio de carril normal también
+avisa (la app no ve la direccional), pero solo una vez. Anota avisos falsos (curvas, líneas
+borradas, de noche).
+
+**19. Semáforo y auto de adelante.** Detenido en un rojo, espera sin arrancar cuando cambie a
+verde: debe sonar un "ding-dong" suave. Detenido detrás de otro auto, deja que avance unos metros: el
+mismo aviso. Si te distraes con frecuencia en semáforos es útil; si suena de más, se apaga en
+Ajustes.
+
+**20. Viajes.** Después de manejar, abre *Viajes* (ícono de ruta): debe aparecer el viaje con
+distancia, tiempo y velocidades, el recorrido dibujado con colores y los eventos marcados. Toca
+un evento → *Mapa* debe abrir Google Maps en ese punto. Una parada de menos de 5 minutos no debe
+cortar el viaje.
+
+**21. Informe de incidente.** Haz un bloqueo manual estacionado detrás de un auto con la patente
+visible (a 2–5 m). Detén la grabación (para que el clip se cierre) y abre el clip en la Galería:
+- Debe decir *Leyendo patentes… %* y al rato mostrar la patente con su recorte. Anota si la leyó
+  bien y cuánto tardó.
+- *Informe de incidente (PDF)*: revisa las fotos, el gráfico, el tramo del recorrido, la patente
+  y los SHA-256. Prueba *Compartir PDF* y *Compartir ZIP* (por ejemplo, a ti mismo por WhatsApp).
+
+**22. Patentes en movimiento.** En un trayecto con tráfico lento, haz un bloqueo manual con autos
+adelante. Anota cuántas patentes leyó bien, cuántas mal y cuántas no leyó. De noche, prueba
+también una.
+
+**23. Rendimiento con todo encendido.** Tras 30–60 minutos, mira la pantalla de rendimiento:
+*Búsqueda de señales* (ms), *Cuadro analizado* (debería ser 1280x720), fps de la IA, temperatura
+y %/hora. Compáralo con la Fase 2.
+
 ### Registros técnicos (opcional)
 
 Con el cable conectado:
 
 ```bash
 adb logcat -s RecordingService SegmentLoop CameraPipeline LoopCleaner OverlayRenderer \
-  ObjectDetector DetectionRunner AlertPlayer
+  ObjectDetector DetectionRunner AlertPlayer TripRecorder PlateScanner
 ```
 
 ### Qué contarme después de probar
@@ -291,6 +387,9 @@ adb logcat -s RecordingService SegmentLoop CameraPipeline LoopCleaner OverlayRen
 - Cualquier corte de la grabación (hora aproximada) y en qué modo de pantalla estabas.
 - Fase 2: avisos falsos (hora y qué había adelante), avisos que no sonaron, si suena bien por
   el auto, los números de la pantalla de rendimiento y si vista previa o video se ven distintos.
+- Fase 3: señales vistas vs. leídas (y lecturas equivocadas), avisos de carril falsos, si los
+  avisos de semáforo/auto de adelante sirven o molestan, patentes leídas bien/mal/no leídas, y
+  si el viaje y el informe se ven bien.
 
 ## Limitaciones conocidas
 
@@ -309,6 +408,23 @@ adb logcat -s RecordingService SegmentLoop CameraPipeline LoopCleaner OverlayRen
 - IA: de noche o con lluvia fuerte la detección empeora (el modelo es pequeño).
 - Sin GPS (túneles, recién encendido) el aviso no puede saber tu velocidad y funciona igual,
   así que podría sonar a muy baja velocidad en esos momentos.
+- Señales: solo lee la señal R-30 de velocidad máxima (anillo rojo con número). No conoce los
+  límites que no están señalizados (p. ej. 60 km/h en avenidas, 30 km/h en zona escolar) ni las
+  señales electrónicas, y busca solo a la derecha y arriba del camino. Las señales sucias,
+  descoloridas, tapadas o muy pequeñas (más de ~40 m) pueden no leerse. El clasificador se
+  entrenó con imágenes sintéticas y se validó con tu foto, no con miles de señales reales.
+- Señales: el límite dura hasta la próxima señal o 3 km; si giras a otra calle sin señal, puede
+  quedar el límite anterior.
+- Carril: necesita líneas pintadas visibles; con líneas borradas, lluvia, de noche o en curvas
+  cerradas puede no verlas. No sabe si pusiste la direccional.
+- Patentes: el OCR (fast-plate-ocr) se entrenó con placas de muchos países pero **no lista Perú**.
+  Se probó con placas peruanas sintéticas (≈92 % exactas sin corrección), no con fotos reales:
+  la precisión real se mide en las pruebas 21–22. Placas a más de ~8–10 m, de noche, sucias o
+  movidas suelen no leerse. Las placas antiguas o especiales que no siguen ABC-123 / A1B-234 /
+  1234-5A se descartan.
+- Patentes: hay que detener la grabación o esperar a que se cierre el clip del evento para que se
+  lean; si la app se cierra antes, se retoman al volver a abrirla.
+- El recorrido no tiene mapa de fondo (sin Internet). Para ver el lugar exacto está el botón Mapa.
 
 ## Evaluación de la NPU (Snapdragon 8 Elite)
 
@@ -332,3 +448,9 @@ siguiente paso es probar la NPU (con el modelo cuantizado a INT8) y medir el con
   hay problema. Si algún día la app se distribuye a terceros, hay que publicar el código fuente
   completo bajo AGPL o comprar la licencia comercial de Ultralytics, o cambiar de modelo.
 - LiteRT: Apache 2.0.
+- Modelos de patentes: detector de open-image-models y OCR de fast-plate-ocr, ambos **MIT**
+  (ver `third_party/open-image-models/` y `third_party/fast-plate-ocr/`). ONNX Runtime: MIT.
+- Clasificador de señales (`speed_sign_32.tflite`): entrenado para este proyecto con
+  `tools/speed_signs/train_speed_signs.py`. Las tipografías usadas solo para generar las imágenes
+  de entrenamiento (Overpass, Barlow Condensed, Roboto Condensed, Archivo Narrow, DejaVu,
+  Liberation) son OFL / libres y no van dentro del APK.
