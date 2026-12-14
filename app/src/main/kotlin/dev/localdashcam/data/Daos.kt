@@ -58,7 +58,13 @@ interface EventDao {
     /** Eventos de conducción (sin los térmicos) en un rango de tiempo: los de un viaje. */
     @Query("SELECT * FROM events WHERE timestamp BETWEEN :from AND :to AND type NOT LIKE 'THERMAL%' AND type NOT IN ('PLATE_SCAN', 'CLIP_SCAN') ORDER BY timestamp")
     fun observeBetween(from: Long, to: Long): Flow<List<EventEntity>>
+
+    /** Qué tipos de evento tiene cada clip (para los íconos de la galería). */
+    @Query("SELECT DISTINCT segmentId, type FROM events WHERE segmentId IS NOT NULL AND type NOT LIKE 'THERMAL%'")
+    fun observeSegmentTypes(): Flow<List<SegmentEventType>>
 }
+
+data class SegmentEventType(val segmentId: Long, val type: String)
 
 /** Un viaje con su cantidad de eventos, para la lista. */
 data class TripSummary(
@@ -96,6 +102,9 @@ interface PlateDao {
     @Query("SELECT * FROM plate_reads WHERE eventId IN (:eventIds) ORDER BY votes DESC, confidence DESC")
     fun observeForEvents(eventIds: List<Long>): Flow<List<PlateReadEntity>>
     @Query("DELETE FROM plate_reads WHERE eventId = :eventId") suspend fun deleteForEvent(eventId: Long)
+    /** Clips en los que se leyó al menos una patente. */
+    @Query("SELECT DISTINCT e.segmentId FROM plate_reads p JOIN events e ON p.eventId = e.id WHERE e.segmentId IS NOT NULL")
+    fun observeSegmentsWithPlates(): Flow<List<Long>>
 }
 
 @Dao
