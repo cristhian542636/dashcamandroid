@@ -132,6 +132,7 @@ fun TripsContent(
                         SegmentedButton(
                             selected = p == period, onClick = { onPeriod(p) },
                             shape = SegmentedButtonDefaults.itemShape(i, Period.entries.size),
+                            colors = SegmentedButtonDefaults.colors(activeContainerColor = MaterialTheme.colorScheme.primary, activeContentColor = androidx.compose.ui.graphics.Color.Black),
                             label = { Text(p.label, maxLines = 1, style = MaterialTheme.typography.labelMedium) },
                             icon = {},
                         )

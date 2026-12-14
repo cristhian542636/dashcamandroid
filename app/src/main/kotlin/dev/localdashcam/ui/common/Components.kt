@@ -304,6 +304,10 @@ fun <T> LevelChoice(
                     selected = value == selected,
                     onClick = { onSelect(value) },
                     shape = SegmentedButtonDefaults.itemShape(i, options.size),
+                    colors = SegmentedButtonDefaults.colors(
+                        activeContainerColor = MaterialTheme.colorScheme.primary,
+                        activeContentColor = Color.Black,
+                    ),
                     label = { Text(label, maxLines = 1) },
                 )
             }
