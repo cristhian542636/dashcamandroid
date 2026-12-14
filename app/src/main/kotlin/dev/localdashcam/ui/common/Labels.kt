@@ -7,6 +7,7 @@ object Labels {
         LockReason.IMPACT -> "Golpe"
         LockReason.HARD_BRAKE -> "Frenada brusca"
         LockReason.MANUAL -> "Manual"
+        LockReason.COLLISION_WARNING -> "Aviso de colisión"
         null -> "Protegido"
     }
 
@@ -14,6 +15,7 @@ object Labels {
         "IMPACT" -> "Golpe"
         "HARD_BRAKE" -> "Frenada brusca"
         "MANUAL_LOCK" -> "Protección manual"
+        "FORWARD_COLLISION" -> "Aviso de colisión frontal"
         "THERMAL" -> "Temperatura"
         "THERMAL_STOP" -> "Detenida por temperatura"
         else -> type

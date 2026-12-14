@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import dev.localdashcam.core.detection.CollisionConfig
 import dev.localdashcam.core.impact.ImpactThresholds
 import dev.localdashcam.core.model.Resolution
 import dev.localdashcam.core.model.VideoCodec
@@ -27,6 +28,14 @@ enum class ScreenMode(val label: String) {
     SYSTEM("Se apaga sola (según el sistema)"),
 }
 
+/** Dónde corre la IA. AUTO: GPU y, si falla, CPU. */
+enum class AiBackend(val label: String) {
+    AUTO("Automático (GPU)"),
+    GPU("GPU"),
+    CPU("CPU"),
+    NPU("NPU (experimental)"),
+}
+
 data class Settings(
     val resolution: Resolution = Resolution.FHD,
     val codec: VideoCodec = VideoCodec.H264,
@@ -41,11 +50,29 @@ data class Settings(
     val brakeG: Float = 0.6f,
     val brakeSustainMs: Int = 300,
     val brakeMinSpeedDropKmh: Float = 10f,
+    // Fase 2: IA
+    val aiEnabled: Boolean = true,
+    val collisionAlertEnabled: Boolean = true,
+    val ttcThresholdS: Float = 2.0f,
+    val collisionMinSpeedKmh: Int = 15,
+    val debugOverlay: Boolean = false,
+    val laneCenterX: Float = 0.5f,
+    val horizonY: Float = 0.45f,
+    val aiBackend: AiBackend = AiBackend.AUTO,
 ) {
     val videoProfile: VideoProfile get() = VideoProfile(resolution, 30)
 
     val storageConfig: StorageConfig
         get() = StorageConfig(quotaBytes = storageQuotaGb.toLong() * StorageConfig.GB)
+
+    /** Configuración del aviso de colisión (el campo de visión lo pone la cámara). */
+    fun collisionConfig(horizontalFovDeg: Double): CollisionConfig = CollisionConfig(
+        ttcThresholdS = ttcThresholdS.toDouble(),
+        minEgoSpeedKmh = collisionMinSpeedKmh.toDouble(),
+        horizontalFovDeg = horizontalFovDeg,
+        laneCenterX = laneCenterX.toDouble(),
+        horizonY = horizonY.toDouble(),
+    )
 
     val impactThresholds: ImpactThresholds
         get() = ImpactThresholds(
@@ -75,6 +102,14 @@ class SettingsStore(private val context: Context) {
         val brakeSustainMs = intPreferencesKey("brake_sustain_ms")
         val brakeMinSpeedDropKmh = floatPreferencesKey("brake_min_speed_drop_kmh")
         val wasRecording = booleanPreferencesKey("was_recording")
+        val aiEnabled = booleanPreferencesKey("ai_enabled")
+        val collisionAlertEnabled = booleanPreferencesKey("collision_alert_enabled")
+        val ttcThresholdS = floatPreferencesKey("ttc_threshold_s")
+        val collisionMinSpeedKmh = intPreferencesKey("collision_min_speed_kmh")
+        val debugOverlay = booleanPreferencesKey("debug_overlay")
+        val laneCenterX = floatPreferencesKey("lane_center_x")
+        val horizonY = floatPreferencesKey("horizon_y")
+        val aiBackend = stringPreferencesKey("ai_backend")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
@@ -96,6 +131,14 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.brakeG] = s.brakeG
             prefs[Keys.brakeSustainMs] = s.brakeSustainMs
             prefs[Keys.brakeMinSpeedDropKmh] = s.brakeMinSpeedDropKmh
+            prefs[Keys.aiEnabled] = s.aiEnabled
+            prefs[Keys.collisionAlertEnabled] = s.collisionAlertEnabled
+            prefs[Keys.ttcThresholdS] = s.ttcThresholdS
+            prefs[Keys.collisionMinSpeedKmh] = s.collisionMinSpeedKmh
+            prefs[Keys.debugOverlay] = s.debugOverlay
+            prefs[Keys.laneCenterX] = s.laneCenterX
+            prefs[Keys.horizonY] = s.horizonY
+            prefs[Keys.aiBackend] = s.aiBackend.name
         }
     }
 
@@ -121,6 +164,14 @@ class SettingsStore(private val context: Context) {
             brakeG = this[Keys.brakeG] ?: d.brakeG,
             brakeSustainMs = this[Keys.brakeSustainMs] ?: d.brakeSustainMs,
             brakeMinSpeedDropKmh = this[Keys.brakeMinSpeedDropKmh] ?: d.brakeMinSpeedDropKmh,
+            aiEnabled = this[Keys.aiEnabled] ?: d.aiEnabled,
+            collisionAlertEnabled = this[Keys.collisionAlertEnabled] ?: d.collisionAlertEnabled,
+            ttcThresholdS = this[Keys.ttcThresholdS] ?: d.ttcThresholdS,
+            collisionMinSpeedKmh = this[Keys.collisionMinSpeedKmh] ?: d.collisionMinSpeedKmh,
+            debugOverlay = this[Keys.debugOverlay] ?: d.debugOverlay,
+            laneCenterX = this[Keys.laneCenterX] ?: d.laneCenterX,
+            horizonY = this[Keys.horizonY] ?: d.horizonY,
+            aiBackend = enumOr(this[Keys.aiBackend], d.aiBackend),
         )
     }
 

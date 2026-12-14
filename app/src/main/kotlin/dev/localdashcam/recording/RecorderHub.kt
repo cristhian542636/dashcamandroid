@@ -2,6 +2,7 @@ package dev.localdashcam.recording
 
 import android.view.Surface
 import androidx.camera.core.Preview
+import dev.localdashcam.ai.AiState
 import dev.localdashcam.core.thermal.ThermalStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +44,9 @@ class RecorderHub {
 
     /** Rotación de la pantalla al iniciar la grabación; define la orientación del video. */
     val targetRotation = MutableStateFlow(Surface.ROTATION_90)
+
+    /** Estado de la IA (detecciones, FPS, backend); lo publica el hilo de la IA. */
+    val ai = MutableStateFlow(AiState())
 
     fun update(transform: (RecorderState) -> RecorderState) = _state.update(transform)
 

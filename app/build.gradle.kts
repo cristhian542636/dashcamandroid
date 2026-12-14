@@ -15,8 +15,13 @@ android {
         applicationId = "dev.localdashcam"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+
+        // El S25 Ultra (y casi todo Android actual) es arm64; así el APK no carga librerías nativas de más.
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     buildTypes {
@@ -45,6 +50,12 @@ android {
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+configurations.configureEach {
+    // LiteRT trae ai-delivery solo para bajar modelos desde Google Play (AI packs). Esta app no
+    // descarga nada: excluirlo saca Play Services y WorkManager (y sus receptores) del APK.
+    exclude(group = "com.google.android.play", module = "ai-delivery")
 }
 
 dependencies {
@@ -76,6 +87,10 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.datastore.preferences)
+
+    // IA en el dispositivo: LiteRT (CompiledModel) con acelerador GPU.
+    implementation(libs.litert)
+    implementation(libs.litert.gpu)
 
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.ui)

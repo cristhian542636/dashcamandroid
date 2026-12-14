@@ -9,7 +9,11 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
+import dev.localdashcam.ai.DetectionRunner
 import dev.localdashcam.app
+import dev.localdashcam.core.detection.CollisionAlert
+import dev.localdashcam.core.detection.TrackAssessment
+import dev.localdashcam.core.thermal.ThermalDecision
 import dev.localdashcam.core.model.VideoProfile
 import dev.localdashcam.data.EventEntity
 import dev.localdashcam.data.LocationPointEntity
@@ -67,6 +71,8 @@ class RecordingService : LifecycleService() {
     private val lockTracker = SegmentLockTracker()
     private var pendingLockReason = LockReason.MANUAL
     private lateinit var thermalMonitor: ThermalMonitor
+    private lateinit var detection: DetectionRunner
+    private var horizontalFovDeg = CameraPipeline.DEFAULT_HFOV_DEG
     private val governor = ThermalGovernor(Settings().videoProfile)
 
     private var settings = Settings()
@@ -87,6 +93,13 @@ class RecordingService : LifecycleService() {
         cleaner = LoopCleaner(db, storage)
         locationTracker = LocationTracker(this)
         thermalMonitor = ThermalMonitor(this)
+        detection = DetectionRunner(
+            context = this,
+            state = hub.ai,
+            egoSpeedKmh = { hub.state.value.speedKmh?.toDouble() },
+            onAlert = { alert, assessment -> lifecycleScope.launch { onCollisionAlert(alert, assessment) } },
+        )
+        pipeline.analysis.setAnalyzer(detection.executor, detection)
         lifecycleScope.launch {
             thermalMonitor.status.collect { status -> if (loop.isRunning) applyThermal(status) }
         }
@@ -110,6 +123,7 @@ class RecordingService : LifecycleService() {
                 if (settings.impactThresholds != new.impactThresholds) impactMonitor.updateThresholds(new.impactThresholds)
                 governor.setPreferred(new.videoProfile)
                 settings = new
+                applyAiSettings()
             }
         }
     }
@@ -153,7 +167,8 @@ class RecordingService : LifecycleService() {
             settings = app.settings.current()
             governor.setPreferred(settings.videoProfile)
             thermalMonitor.start()
-            governor.update(thermalMonitor.status.value, SystemClock.elapsedRealtime())
+            applyAiThermal(governor.update(thermalMonitor.status.value, SystemClock.elapsedRealtime()))
+            applyAiSettings()
             app.settings.setWasRecording(true)
             markInterruptedSegments()
             pruneThermalLog()
@@ -177,6 +192,7 @@ class RecordingService : LifecycleService() {
 
     private fun finishService(reason: String?) {
         tickerJob?.cancel()
+        detection.enabled = false
         locationTracker.stop()
         impactMonitor.stop()
         thermalMonitor.stop()
@@ -248,7 +264,14 @@ class RecordingService : LifecycleService() {
             val current = bound
             val capture = if (current == null || reconfigurePending) {
                 reconfigurePending = false
-                pipeline.bind(captureConfig()).also { bound = it }
+                pipeline.bind(captureConfig()).also {
+                    bound = it
+                    horizontalFovDeg = it.horizontalFovDeg
+                    applyAiSettings()
+                    if (settings.aiEnabled && !it.analysis) {
+                        hub.banner("La cámara no admite IA junto con esta calidad de video: IA desactivada", BannerKind.WARNING)
+                    }
+                }
             } else current
             val audio = settings.recordAudio && Permissions.hasAudio(this@RecordingService)
             hub.update {
@@ -291,6 +314,7 @@ class RecordingService : LifecycleService() {
         bitrateMbps = settings.bitrateMbps,
         overlay = settings.overlayEnabled,
         targetRotation = hub.targetRotation.value,
+        analysis = settings.aiEnabled,
     )
 
     /** Calidad elegida por el usuario, reducida si hay un aviso térmico vigente. */
@@ -298,7 +322,34 @@ class RecordingService : LifecycleService() {
 
     private fun affectsCapture(old: Settings, new: Settings): Boolean =
         old.resolution != new.resolution || old.codec != new.codec ||
-            old.bitrateMbps != new.bitrateMbps || old.overlayEnabled != new.overlayEnabled
+            old.bitrateMbps != new.bitrateMbps || old.overlayEnabled != new.overlayEnabled ||
+            old.aiEnabled != new.aiEnabled
+
+    // ---------------------------------------------------------------- IA
+
+    /** Ajustes de la IA que se aplican al instante (sin esperar al próximo segmento). */
+    private fun applyAiSettings() {
+        detection.enabled = settings.aiEnabled && loop.isRunning && bound?.analysis != false
+        detection.backendPreference = settings.aiBackend
+        detection.collisionConfig = settings.collisionConfig(horizontalFovDeg)
+    }
+
+    /** Aviso térmico: la IA es lo primero que se recorta, antes que el video. */
+    private fun applyAiThermal(decision: ThermalDecision) {
+        detection.thermalPaused = !decision.aiAllowed
+        detection.maxFps = if (decision.aiThrottled) DetectionRunner.THROTTLED_MAX_FPS else DetectionRunner.DEFAULT_MAX_FPS
+    }
+
+    private suspend fun onCollisionAlert(alert: CollisionAlert, assessment: TrackAssessment?) {
+        if (!loop.isRunning || !settings.collisionAlertEnabled) return
+        val details = buildString {
+            append(alert.cls.label)
+            append(" a ${"%.0f".format(alert.distanceM)} m, TTC ${"%.1f".format(alert.ttcS)} s")
+            assessment?.closingSpeedMs?.let { append(", acercándose a ${"%.0f".format(it * 3.6)} km/h") }
+        }
+        Log.i(TAG, "Aviso de colisión: $details")
+        protect(LockReason.COLLISION_WARNING, EVENT_FORWARD_COLLISION, alert.ttcS, details)
+    }
 
     // ---------------------------------------------------------------- GPS y metadatos
 
@@ -338,6 +389,7 @@ class RecordingService : LifecycleService() {
     private suspend fun applyThermal(status: ThermalStatus) {
         val decision = governor.update(status, SystemClock.elapsedRealtime())
         hub.update { it.copy(thermalStatus = status) }
+        applyAiThermal(decision)
 
         if (decision.stopRecording) {
             val msg = "Temperatura crítica del celular: grabación detenida para protegerlo. " +
@@ -453,7 +505,7 @@ class RecordingService : LifecycleService() {
      * Bloquea el segmento anterior, el actual y el siguiente, y registra el evento con
      * hora, ubicación y velocidad.
      */
-    private suspend fun protect(reason: LockReason, type: String, value: Double?) {
+    private suspend fun protect(reason: LockReason, type: String, value: Double?, details: String? = null) {
         val ids = lockTracker.onEvent(loop.currentId, loop.previousId)
         pendingLockReason = reason
         val location = locationTracker.fresh()
@@ -468,6 +520,7 @@ class RecordingService : LifecycleService() {
                     longitude = location?.longitude,
                     speedKmh = LocationTracker.speedKmh(location),
                     value = value,
+                    details = details,
                 ),
             )
         }
@@ -475,6 +528,7 @@ class RecordingService : LifecycleService() {
             LockReason.IMPACT -> "Golpe detectado (${"%.1f".format(value ?: 0.0)} g): clips protegidos"
             LockReason.HARD_BRAKE -> "Frenada brusca: clips protegidos"
             LockReason.MANUAL -> "Clips protegidos"
+            LockReason.COLLISION_WARNING -> "¡Atención adelante! ${details ?: ""}".trim()
         }
         hub.banner(text, BannerKind.LOCK)
         beep()
@@ -538,7 +592,9 @@ class RecordingService : LifecycleService() {
         thermalMonitor.stop()
         tickerJob?.cancel()
         releaseWakeLock()
+        pipeline.analysis.clearAnalyzer()
         pipeline.unbind() // liberar la cámara antes de cerrar el efecto de superposición
+        detection.close()
         overlay.close()
         isRunning = false
         hub.update { it.copy(recording = false, segmentStartedAt = null) }
@@ -551,6 +607,7 @@ class RecordingService : LifecycleService() {
         const val ACTION_STOP = "dev.localdashcam.STOP"
         const val ACTION_LOCK = "dev.localdashcam.LOCK"
         const val EVENT_MANUAL_LOCK = "MANUAL_LOCK"
+        const val EVENT_FORWARD_COLLISION = "FORWARD_COLLISION"
         private const val THERMAL_LOG_RETENTION_MS = 30L * 24 * 60 * 60 * 1000
         private const val WAKE_LOCK_MAX_MS = 12 * 60 * 60 * 1000L
 

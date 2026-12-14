@@ -8,7 +8,7 @@ import androidx.room.PrimaryKey
 enum class SegmentStatus { RECORDING, COMPLETE, CORRUPT }
 
 /** Por qué está bloqueado un clip. null = no bloqueado. */
-enum class LockReason { MANUAL, IMPACT, HARD_BRAKE }
+enum class LockReason { MANUAL, IMPACT, HARD_BRAKE, COLLISION_WARNING }
 
 @Entity(tableName = "segments", indices = [Index("startedAt"), Index("locked")])
 data class SegmentEntity(
