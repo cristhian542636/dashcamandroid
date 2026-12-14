@@ -53,7 +53,6 @@ class ObjectDetector private constructor(
             val order = when (preference) {
                 AiBackend.AUTO, AiBackend.GPU -> listOf(Accelerator.GPU, Accelerator.CPU)
                 AiBackend.CPU -> listOf(Accelerator.CPU)
-                AiBackend.NPU -> listOf(Accelerator.NPU, Accelerator.GPU, Accelerator.CPU)
             }
             var lastError: Throwable? = null
             for (accelerator in order) {
@@ -81,7 +80,6 @@ class ObjectDetector private constructor(
 
         private fun Accelerator.label(): String = when (this) {
             Accelerator.GPU -> "GPU"
-            Accelerator.NPU -> "NPU"
             else -> "CPU"
         }
     }

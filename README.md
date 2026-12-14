@@ -4,7 +4,8 @@ App Android de dashcam, **local-first**: todo el video, el GPS y los registros s
 celular. Pensada para un Samsung Galaxy S25 Ultra (Android 15, One UI 7) montado en el auto
 mientras manejas, con el aire acondicionado encendido.
 
-> Estado: **Fase 1 completa (dashcam base)**. La Fase 2 (IA en el dispositivo) viene después.
+> Estado: **Fase 2 lista para probar en el auto** (IA en el dispositivo). La Fase 1 (dashcam
+> base) está completa y probada.
 
 ## Qué hace (Fase 1)
 
@@ -25,12 +26,35 @@ mientras manejas, con el aire acondicionado encendido.
 - Galería con filtro de protegidos, reproductor, exportar a la Galería de Samsung y compartir.
 - Pantalla encendida, **atenuada al mínimo** o apagada (la grabación sigue en todos los casos).
 
+## Qué hace (Fase 2: IA en el celular)
+
+- **Detección en tiempo real** de autos, buses, camiones, motos, bicicletas, peatones y
+  semáforos con **YOLO11n**, corriendo en la **GPU** del celular con LiteRT (respaldo a CPU).
+- **Aviso de colisión frontal**: si un vehículo o peatón dentro de tu carril se acerca tan rápido
+  que el choque sería en menos de 2 s (ajustable), suenan cuatro pitidos por los **parlantes del
+  auto** (Bluetooth) o del celular. La música baja un momento, no se corta.
+- Para evitar falsos avisos: solo cuenta lo que está en el trapecio de tu carril, exige que se
+  acerque a más de 5,4 km/h, que tú vayas a más de 15 km/h (ajustable), 3 cuadros seguidos y
+  5 s entre avisos. El tiempo a colisión sale de cómo crece la caja en el último segundo.
+- **La grabación nunca espera a la IA**: la IA corre en su propio hilo con cuadros pequeños
+  (640×360) y descarta los que no alcanza a procesar. Máximo 12 cuadros/s; 5 con aviso térmico
+  MODERATE y en pausa desde CRITICAL. Si la cámara no admite IA junto con la calidad de video
+  elegida, se apaga la IA antes que bajar la calidad.
+- Cada aviso queda en la base de datos (tipo, hora, lugar, velocidad, TTC, distancia) asociado
+  al clip, que además queda **protegido** (solo ese clip, no los tres como en un golpe).
+- **Modo depuración**: cajas con clase, distancia estimada y TTC sobre la vista previa, y el
+  trapecio verde del carril para calibrarlo.
+- **Pantalla de rendimiento** (Ajustes → Rendimiento de la IA): fps de la IA, tiempo por cuadro,
+  GPU/CPU, estado térmico, temperatura de la batería (gráfico de 2 h), consumo en mA/W y en %/hora.
+
 ## Privacidad
 
 - Los clips se guardan en la carpeta privada de la app
   (`Android/data/dev.localdashcam/files/Movies/clips`). No aparecen en la Galería ni se
   sincronizan con OneDrive / Samsung Cloud. **Se borran si desinstalas la app.**
 - La app no tiene permiso de Internet y el respaldo en la nube está desactivado.
+- El modelo de IA va dentro del APK y analiza los cuadros en memoria: no se guardan imágenes
+  aparte ni se envía nada. Se quitó de LiteRT el módulo que descarga modelos desde Google Play.
 - "Exportar a Galería" copia el clip a `Movies/DashcamLocal`. Desde ahí la Galería podría
   sincronizarlo si tienes la sincronización activada.
 
@@ -39,13 +63,19 @@ mientras manejas, con el aire acondicionado encendido.
 ```
 core/   Lógica pura en Kotlin/JVM, con pruebas unitarias:
         bucle de almacenamiento, detector de impacto, bloqueo de segmentos,
-        política térmica, formato de metadatos/SRT.
+        política térmica, formato de metadatos/SRT, y en la Fase 2:
+        preproceso de cuadros, decodificación YOLO, seguimiento, colisión
+        frontal, sonido del aviso y consumo de batería.
 app/    App Android:
         recording/  servicio, cámara (CameraX), segmentos, superposición, notificaciones
+        ai/         modelo YOLO11n (LiteRT) y el analizador de cuadros
+        alert/      sonido del aviso de colisión
         sensors/    GPS, acelerómetro, estado térmico
         storage/    carpeta de clips, limpieza en bucle, exportar/compartir
         data/       Room (clips, GPS, eventos, temperaturas) y ajustes (DataStore)
-        ui/         pantallas en Compose: grabación, galería, reproductor, ajustes, permisos
+        ui/         pantallas en Compose: grabación, galería, reproductor, ajustes, permisos,
+                    rendimiento
+tools/  Exportación reproducible del modelo (export_model.sh, verify_model.py)
 ```
 
 ### Librerías y por qué
@@ -60,6 +90,8 @@ app/    App Android:
 | Media3 ExoPlayer | Reproductor robusto, con los `.srt` como subtítulos. |
 | Coroutines | Concurrencia simple para segmentos, limpieza y sensores. |
 | `LocationManager` (del sistema) | GPS a 1 Hz sin depender de Google Play Services. |
+| LiteRT 2.4 (+ litert-gpu) | Motor de IA de Google para Android: corre el modelo en la GPU (FP16) con respaldo a CPU, sin red. |
+| YOLO11n (Ultralytics) | Detector pequeño (2,6 M parámetros) y preciso para COCO; exportado a 640×384 para el cuadro 16:9. |
 | JUnit 5 | Pruebas de la lógica pura. |
 
 ## Compilar
@@ -80,6 +112,21 @@ APK de depuración:
 ```
 
 El APK queda en `app/build/outputs/apk/debug/app-debug.apk`.
+
+APK para probar en el auto (no depurable, más rápido para la IA; firmado con la misma clave de
+depuración, así que se instala encima del anterior):
+
+```bash
+./gradlew :app:assembleRelease
+```
+
+Queda en `app/build/outputs/apk/release/app-release.apk`.
+
+El modelo ya viene en `app/src/main/assets/`. Para regenerarlo (Python 3.11+):
+
+```bash
+tools/export_model.sh
+```
 
 Sin Android Studio, la plataforma se instala con:
 
@@ -197,12 +244,44 @@ celular mientras manejas.
 - Configura la Rutina, apaga el Bluetooth y enciéndelo de nuevo en el auto: la app debe
   abrirse y empezar a grabar (también con el celular bloqueado).
 
+### Fase 2: IA y aviso de colisión
+
+**10. En casa (5 minutos).**
+- Ajustes → *Probar sonido del aviso*: con el celular conectado al auto por Bluetooth tiene que
+  sonar por los parlantes del auto, también con música puesta (la música baja un momento).
+- Activa *Modo depuración* y apunta la cámara a la calle o a una pantalla con video de tráfico:
+  deben aparecer cajas (celeste = fuera de tu carril, amarillo = en tu carril, morado = semáforo).
+  Arriba a la derecha debe decir **IA GPU 12 fps** (aprox.).
+- Ajustes → *Rendimiento de la IA*: anota el tiempo por cuadro y si dice GPU o CPU.
+
+**11. Calibrar el carril (auto detenido y montado).** Con el modo depuración, ajusta en Ajustes
+*Centro del carril* y *Horizonte* hasta que el trapecio verde cubra tu carril y su borde
+superior quede en el horizonte. Si mueves el soporte, recalibra.
+
+**12. Viaje normal (30 minutos, modo depuración apagado).**
+- Maneja como siempre. En tráfico normal **no debería sonar ningún aviso**: cada aviso falso
+  cuenta. Anota la hora aproximada de cada uno.
+- Con el modo depuración encendido (si alguien te acompaña para mirar): las distancias deben
+  ser razonables (±30%) y el TTC solo debe aparecer en autos que se acercan.
+
+**13. Aviso real, de forma segura.** Acercándote a un semáforo en rojo con autos detenidos a
+más de 15 km/h, frena **un poco más tarde de lo normal** (sin riesgo): con el umbral de 2 s el
+aviso debería sonar unos 2 s antes de llegar al auto detenido si no frenaras. Si suena
+demasiado tarde o demasiado temprano, ajusta el umbral. **No provoques situaciones peligrosas.**
+
+**14. Galería.** Los clips con aviso aparecen protegidos con motivo "Aviso de colisión" y, en el
+reproductor, el evento con TTC, distancia y velocidad.
+
+**15. Calor y batería.** Después de 30–60 minutos mira la pantalla de rendimiento: estado
+térmico, temperatura y %/hora (con y sin cargador). Si la IA se pausa por calor, cuéntamelo.
+
 ### Registros técnicos (opcional)
 
 Con el cable conectado:
 
 ```bash
-adb logcat -s RecordingService SegmentLoop CameraPipeline LoopCleaner OverlayRenderer
+adb logcat -s RecordingService SegmentLoop CameraPipeline LoopCleaner OverlayRenderer \
+  ObjectDetector DetectionRunner AlertPlayer
 ```
 
 ### Qué contarme después de probar
@@ -210,6 +289,8 @@ adb logcat -s RecordingService SegmentLoop CameraPipeline LoopCleaner OverlayRen
 - Falsos positivos o golpes/frenadas no detectados (con los umbrales que usaste).
 - El CSV de temperaturas y si viste avisos térmicos.
 - Cualquier corte de la grabación (hora aproximada) y en qué modo de pantalla estabas.
+- Fase 2: avisos falsos (hora y qué había adelante), avisos que no sonaron, si suena bien por
+  el auto, los números de la pantalla de rendimiento y si vista previa o video se ven distintos.
 
 ## Limitaciones conocidas
 
@@ -220,3 +301,34 @@ adb logcat -s RecordingService SegmentLoop CameraPipeline LoopCleaner OverlayRen
 - Abrir o cerrar la app mientras graba reconecta la vista previa. Puede notarse un salto breve
   en el video en ese momento; revísalo en la prueba 3.
 - La app está fija en horizontal y la orientación del video se toma al empezar a grabar.
+- IA: la distancia se estima con el ancho típico de cada clase (un auto mide ~1,8 m), así que una
+  camioneta ancha parece más cerca y una moto lejana puede no detectarse. El TTC no depende de
+  ese ancho, solo de cuánto crece la caja.
+- IA: el aviso necesita ~0,5 s de seguimiento del vehículo; no sirve para alguien que se cruza
+  de golpe a muy corta distancia. Es una ayuda, no reemplaza mirar adelante.
+- IA: de noche o con lluvia fuerte la detección empeora (el modelo es pequeño).
+- Sin GPS (túneles, recién encendido) el aviso no puede saber tu velocidad y funciona igual,
+  así que podría sonar a muy baja velocidad en esos momentos.
+
+## Evaluación de la NPU (Snapdragon 8 Elite)
+
+Se evaluó correr el modelo en la NPU (Hexagon) con LiteRT y se decidió **no incluirla en la Fase 2**:
+
+- Necesita las librerías QNN de Qualcomm (`com.qualcomm.qti:qnn-runtime`, **~84 MB**, licencia
+  propietaria de Qualcomm) además del plugin de LiteRT, y compilar el modelo en el celular la
+  primera vez (o precompilarlo para el SM8750).
+- YOLO11n a 640×384 es un modelo chico: en la GPU Adreno 830 con FP16 debería tardar pocos ms,
+  muy por debajo de los 83 ms que permiten 12 fps. La NPU ahorraría algo de energía, no velocidad
+  útil.
+- Es más simple y mantenible con GPU + respaldo a CPU.
+
+Si en la prueba la pantalla de rendimiento muestra que la IA calienta o gasta demasiado, el
+siguiente paso es probar la NPU (con el modelo cuantizado a INT8) y medir el consumo comparando.
+
+## Licencias
+
+- Código de la app: del autor del proyecto.
+- **YOLO11n (Ultralytics) es AGPL-3.0** (ver `third_party/ultralytics/`). Para uso personal no
+  hay problema. Si algún día la app se distribuye a terceros, hay que publicar el código fuente
+  completo bajo AGPL o comprar la licencia comercial de Ultralytics, o cambiar de modelo.
+- LiteRT: Apache 2.0.

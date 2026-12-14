@@ -28,12 +28,14 @@ enum class ScreenMode(val label: String) {
     SYSTEM("Se apaga sola (según el sistema)"),
 }
 
-/** Dónde corre la IA. AUTO: GPU y, si falla, CPU. */
+/**
+ * Dónde corre la IA. AUTO: GPU y, si falla, CPU.
+ * La NPU no se incluye en la Fase 2: ver "Evaluación de la NPU" en el README.
+ */
 enum class AiBackend(val label: String) {
     AUTO("Automático (GPU)"),
     GPU("GPU"),
     CPU("CPU"),
-    NPU("NPU (experimental)"),
 }
 
 data class Settings(
