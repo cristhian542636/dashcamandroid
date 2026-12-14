@@ -1,5 +1,6 @@
 package dev.localdashcam.ui.gallery
 
+import androidx.compose.material.icons.filled.Search
 import kotlin.math.roundToInt
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.text.font.FontFamily
@@ -86,9 +87,11 @@ fun PlayerScreen(
     val db = context.app.database
     val segment by remember(segmentId) { db.segments().observe(segmentId) }.collectAsStateWithLifecycle(null)
     val all by remember { db.segments().observeFinished() }.collectAsStateWithLifecycle(emptyList())
-    val events by produceState(emptyList<EventEntity>(), segmentId) {
-        value = withContext(Dispatchers.IO) { db.events().forSegment(segmentId) }
-    }
+    val events by remember(segmentId) { db.events().observeForSegment(segmentId) }
+        .collectAsStateWithLifecycle(emptyList())
+    // El reproductor vive aquí para que el botón de patentes sepa en qué momento del clip estás.
+    val player = remember { ExoPlayer.Builder(context).build() }
+    DisposableEffect(Unit) { onDispose { player.release() } }
     val s = segment ?: run {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("El clip ya no existe") }
         return
@@ -100,7 +103,7 @@ fun PlayerScreen(
 
     Row(Modifier.fillMaxSize().background(Color.Black)) {
         Box(Modifier.weight(2f).fillMaxHeight()) {
-            VideoPlayer(s)
+            VideoPlayer(s, player)
             IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart)) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver", tint = Color.White)
             }
@@ -111,6 +114,7 @@ fun PlayerScreen(
             onNewer = newer?.let { { onOpen(it.id) } },
             onDeleted = onBack,
             onReport = onReport,
+            positionMs = { player.currentPosition },
             modifier = Modifier.weight(1f).fillMaxHeight(),
         )
     }
@@ -118,9 +122,8 @@ fun PlayerScreen(
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun VideoPlayer(segment: SegmentEntity) {
+private fun VideoPlayer(segment: SegmentEntity, player: ExoPlayer) {
     val context = LocalContext.current
-    val player = remember { ExoPlayer.Builder(context).build() }
     LaunchedEffect(segment.filePath) {
         val file = File(segment.filePath)
         val srt = context.app.clipStorage.srtFileFor(file)
@@ -144,7 +147,6 @@ private fun VideoPlayer(segment: SegmentEntity) {
         player.prepare()
         player.playWhenReady = true
     }
-    DisposableEffect(Unit) { onDispose { player.release() } }
     AndroidView(
         factory = { PlayerView(it).apply { this.player = player } },
         modifier = Modifier.fillMaxSize(),
@@ -159,6 +161,7 @@ private fun ClipDetails(
     onNewer: (() -> Unit)?,
     onDeleted: () -> Unit,
     onReport: (Long) -> Unit,
+    positionMs: () -> Long,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -205,6 +208,36 @@ private fun ClipDetails(
             }
         }
         HorizontalDivider()
+
+        // Lectura de patentes a pedido: alrededor del momento que se está viendo.
+        OutlinedButton(onClick = {
+            val at = s.startedAt + positionMs().coerceAtLeast(0)
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    val point = db.locations().between(at - 3_000, at + 3_000).minByOrNull { kotlin.math.abs(it.timestamp - at) }
+                    val id = db.events().insert(
+                        EventEntity(
+                            type = "PLATE_SCAN",
+                            timestamp = at,
+                            segmentId = s.id,
+                            latitude = point?.latitude,
+                            longitude = point?.longitude,
+                            speedKmh = point?.speedKmh,
+                            value = null,
+                            details = "Pedida desde el reproductor",
+                        ),
+                    )
+                    context.app.plateScanner.enqueue(id)
+                }
+                Toast.makeText(context, "Leyendo patentes alrededor de ${Format.time(at)}…", Toast.LENGTH_SHORT).show()
+            }
+        }, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Filled.Search, null); Text(" Leer patentes en este momento (±10 s)")
+        }
+        Text(
+            "Pausa el video donde se ve el vehículo y toca el botón. Se revisan 10 s antes y 10 s después.",
+            style = MaterialTheme.typography.labelSmall, color = Color.Gray,
+        )
 
         OutlinedButton(onClick = {
             scope.launch(Dispatchers.IO) {

@@ -50,6 +50,8 @@ interface EventDao {
     @Query("SELECT * FROM events ORDER BY timestamp DESC") fun observeAll(): Flow<List<EventEntity>>
     @Query("SELECT * FROM events WHERE segmentId = :segmentId ORDER BY timestamp")
     suspend fun forSegment(segmentId: Long): List<EventEntity>
+    @Query("SELECT * FROM events WHERE segmentId = :segmentId ORDER BY timestamp")
+    fun observeForSegment(segmentId: Long): Flow<List<EventEntity>>
     @Query("SELECT * FROM events WHERE id = :id") suspend fun get(id: Long): EventEntity?
     @Query("SELECT * FROM events WHERE timestamp BETWEEN :from AND :to ORDER BY timestamp")
     suspend fun between(from: Long, to: Long): List<EventEntity>

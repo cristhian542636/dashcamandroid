@@ -21,6 +21,7 @@ object Labels {
         "GREEN_LIGHT" -> "Semáforo en verde"
         "LEAD_DEPARTED" -> "El auto de adelante avanzó"
         "OVERSPEED" -> "Exceso de velocidad"
+        "PLATE_SCAN" -> "Lectura de patentes"
         "THERMAL" -> "Temperatura"
         "THERMAL_STOP" -> "Detenida por temperatura"
         else -> type

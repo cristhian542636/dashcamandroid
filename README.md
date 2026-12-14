@@ -85,6 +85,9 @@ mientras manejas, con el aire acondicionado encendido.
   un minuto por evento.
 - En el reproductor se ven las patentes con su recorte y cuántos cuadros coincidieron. Hay un
   botón para leerlas a mano en cualquier evento (o volver a leerlas).
+- **Lectura a pedido (0.3.1):** en cualquier clip, pausa el video donde se ve el vehículo y toca
+  *Leer patentes en este momento (±10 s)*. Queda un evento "Lectura de patentes" con el resultado,
+  que también puede ir en el informe PDF.
 
 ## Privacidad
 

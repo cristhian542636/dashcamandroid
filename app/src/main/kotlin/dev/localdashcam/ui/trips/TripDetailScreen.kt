@@ -298,6 +298,7 @@ object EventColors {
         "FORWARD_COLLISION" -> Color(0xFFFF4081)
         "MANUAL_LOCK" -> Color(0xFF40C4FF)
         "OVERSPEED" -> Color(0xFFFFD740)
+        "PLATE_SCAN" -> Color(0xFFE0E0E0)
         else -> Color(0xFFB388FF)
     }
 }
