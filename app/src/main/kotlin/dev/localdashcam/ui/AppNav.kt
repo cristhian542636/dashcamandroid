@@ -8,6 +8,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import dev.localdashcam.ui.gallery.GalleryScreen
 import dev.localdashcam.ui.gallery.PlayerScreen
+import dev.localdashcam.ui.home.HomeScreen
 import dev.localdashcam.ui.onboarding.OnboardingScreen
 import dev.localdashcam.ui.record.RecordScreen
 import dev.localdashcam.ui.performance.PerformanceScreen
@@ -19,6 +20,7 @@ import dev.localdashcam.ui.trips.TripsScreen
 object Routes {
     const val ONBOARDING = "onboarding"
     const val RECORD = "record"
+    const val HOME = "home"
     const val GALLERY = "gallery"
     const val PLAYER = "player/{id}"
     const val SETTINGS = "settings"
@@ -50,9 +52,22 @@ fun AppNav(
         composable(Routes.RECORD) {
             RecordScreen(
                 onStart = onStart, onStop = onStop, onLock = onLock,
+                onHome = { nav.navigate(Routes.HOME) { launchSingleTop = true } },
                 onGallery = { nav.navigate(Routes.GALLERY) },
                 onSettings = { nav.navigate(Routes.SETTINGS) },
                 onTrips = { nav.navigate(Routes.TRIPS) },
+            )
+        }
+        composable(Routes.HOME) {
+            val toCamera: () -> Unit = { if (!nav.popBackStack(Routes.RECORD, inclusive = false)) nav.navigate(Routes.RECORD) }
+            HomeScreen(
+                onDrive = { onStart(); toCamera() },
+                onCamera = toCamera,
+                onTrip = { nav.navigate(Routes.trip(it)) },
+                onTrips = { nav.navigate(Routes.TRIPS) },
+                onClip = { nav.navigate(Routes.player(it)) },
+                onGallery = { nav.navigate(Routes.GALLERY) },
+                onSettings = { nav.navigate(Routes.SETTINGS) },
             )
         }
         composable(Routes.GALLERY) {
