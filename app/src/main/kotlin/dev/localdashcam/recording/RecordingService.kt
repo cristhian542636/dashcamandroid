@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import dev.localdashcam.ai.DetectionRunner
+import dev.localdashcam.alert.AlertPlayer
 import dev.localdashcam.app
 import dev.localdashcam.core.detection.CollisionAlert
 import dev.localdashcam.core.detection.TrackAssessment
@@ -72,6 +73,7 @@ class RecordingService : LifecycleService() {
     private var pendingLockReason = LockReason.MANUAL
     private lateinit var thermalMonitor: ThermalMonitor
     private lateinit var detection: DetectionRunner
+    private lateinit var alertPlayer: AlertPlayer
     private var horizontalFovDeg = CameraPipeline.DEFAULT_HFOV_DEG
     private val governor = ThermalGovernor(Settings().videoProfile)
 
@@ -93,6 +95,7 @@ class RecordingService : LifecycleService() {
         cleaner = LoopCleaner(db, storage)
         locationTracker = LocationTracker(this)
         thermalMonitor = ThermalMonitor(this)
+        alertPlayer = AlertPlayer(this)
         detection = DetectionRunner(
             context = this,
             state = hub.ai,
@@ -169,6 +172,9 @@ class RecordingService : LifecycleService() {
             thermalMonitor.start()
             applyAiThermal(governor.update(thermalMonitor.status.value, SystemClock.elapsedRealtime()))
             applyAiSettings()
+            if (settings.aiEnabled && settings.collisionAlertEnabled && alertPlayer.isMuted) {
+                hub.banner("El volumen multimedia está en 0: el aviso de colisión no se escuchará", BannerKind.WARNING)
+            }
             app.settings.setWasRecording(true)
             markInterruptedSegments()
             pruneThermalLog()
@@ -340,15 +346,38 @@ class RecordingService : LifecycleService() {
         detection.maxFps = if (decision.aiThrottled) DetectionRunner.THROTTLED_MAX_FPS else DetectionRunner.DEFAULT_MAX_FPS
     }
 
+    /**
+     * Aviso de colisión frontal: suena por el auto (o el celular), queda registrado con hora,
+     * lugar y velocidad, y se protege el clip en curso. Solo ese clip: un aviso es más frecuente
+     * que un golpe y bloquear 3 minutos por cada uno llenaría rápido la cuota de protegidos.
+     */
     private suspend fun onCollisionAlert(alert: CollisionAlert, assessment: TrackAssessment?) {
         if (!loop.isRunning || !settings.collisionAlertEnabled) return
+        alertPlayer.play()
         val details = buildString {
             append(alert.cls.label)
             append(" a ${"%.0f".format(alert.distanceM)} m, TTC ${"%.1f".format(alert.ttcS)} s")
             assessment?.closingSpeedMs?.let { append(", acercándose a ${"%.0f".format(it * 3.6)} km/h") }
         }
         Log.i(TAG, "Aviso de colisión: $details")
-        protect(LockReason.COLLISION_WARNING, EVENT_FORWARD_COLLISION, alert.ttcS, details)
+        val segmentId = loop.currentId
+        val location = locationTracker.fresh()
+        withContext(Dispatchers.IO) {
+            if (segmentId != null) db.segments().lock(listOf(segmentId), LockReason.COLLISION_WARNING)
+            db.events().insert(
+                EventEntity(
+                    type = EVENT_FORWARD_COLLISION,
+                    timestamp = System.currentTimeMillis(),
+                    segmentId = segmentId ?: loop.previousId,
+                    latitude = location?.latitude,
+                    longitude = location?.longitude,
+                    speedKmh = LocationTracker.speedKmh(location),
+                    value = alert.ttcS,
+                    details = details,
+                ),
+            )
+        }
+        hub.banner("¡Atención adelante! $details", BannerKind.WARNING)
     }
 
     // ---------------------------------------------------------------- GPS y metadatos
@@ -505,7 +534,7 @@ class RecordingService : LifecycleService() {
      * Bloquea el segmento anterior, el actual y el siguiente, y registra el evento con
      * hora, ubicación y velocidad.
      */
-    private suspend fun protect(reason: LockReason, type: String, value: Double?, details: String? = null) {
+    private suspend fun protect(reason: LockReason, type: String, value: Double?) {
         val ids = lockTracker.onEvent(loop.currentId, loop.previousId)
         pendingLockReason = reason
         val location = locationTracker.fresh()
@@ -520,7 +549,6 @@ class RecordingService : LifecycleService() {
                     longitude = location?.longitude,
                     speedKmh = LocationTracker.speedKmh(location),
                     value = value,
-                    details = details,
                 ),
             )
         }
@@ -528,7 +556,7 @@ class RecordingService : LifecycleService() {
             LockReason.IMPACT -> "Golpe detectado (${"%.1f".format(value ?: 0.0)} g): clips protegidos"
             LockReason.HARD_BRAKE -> "Frenada brusca: clips protegidos"
             LockReason.MANUAL -> "Clips protegidos"
-            LockReason.COLLISION_WARNING -> "¡Atención adelante! ${details ?: ""}".trim()
+            LockReason.COLLISION_WARNING -> "Aviso de colisión: clips protegidos"
         }
         hub.banner(text, BannerKind.LOCK)
         beep()
@@ -595,6 +623,7 @@ class RecordingService : LifecycleService() {
         pipeline.analysis.clearAnalyzer()
         pipeline.unbind() // liberar la cámara antes de cerrar el efecto de superposición
         detection.close()
+        alertPlayer.release()
         overlay.close()
         isRunning = false
         hub.update { it.copy(recording = false, segmentStartedAt = null) }

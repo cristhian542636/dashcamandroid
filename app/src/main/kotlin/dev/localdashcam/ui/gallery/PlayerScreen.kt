@@ -175,11 +175,14 @@ private fun ClipDetails(
             HorizontalDivider()
             Text("Eventos", fontWeight = FontWeight.SemiBold)
             events.forEach { e ->
-                val g = if (e.type == "IMPACT" || e.type == "HARD_BRAKE") e.value?.let { " · %.1f g".format(it) } ?: "" else ""
                 Text(
-                    "${Format.time(e.timestamp)} ${Labels.eventType(e.type)} · ${TelemetryFormat.speed(e.speedKmh)}$g",
+                    "${Format.time(e.timestamp)} ${Labels.eventType(e.type)} · ${TelemetryFormat.speed(e.speedKmh)}" +
+                        Labels.eventValue(e.type, e.value),
                     style = MaterialTheme.typography.bodySmall,
                 )
+                if (e.type == "FORWARD_COLLISION" && e.details != null) {
+                    Text(e.details, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                }
                 TelemetryFormat.coordinates(e.latitude, e.longitude)?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
                 }
