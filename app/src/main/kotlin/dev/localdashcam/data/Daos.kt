@@ -19,6 +19,9 @@ interface SegmentDao {
     fun observeFinished(): Flow<List<SegmentEntity>>
 
     @Query("SELECT * FROM segments WHERE id = :id") fun observe(id: Long): Flow<SegmentEntity?>
+    /** Clips que cubren al menos parte del intervalo (para informes y lectura de patentes). */
+    @Query("SELECT * FROM segments WHERE startedAt <= :to AND (endedAt IS NULL OR endedAt >= :from) ORDER BY startedAt")
+    suspend fun overlapping(from: Long, to: Long): List<SegmentEntity>
 
     @Query("UPDATE segments SET locked = 1, lockReason = :reason WHERE id IN (:ids) AND locked = 0")
     suspend fun lock(ids: List<Long>, reason: LockReason)
@@ -37,6 +40,8 @@ interface LocationDao {
     @Insert suspend fun insert(point: LocationPointEntity)
     @Query("SELECT * FROM location_points WHERE segmentId = :segmentId ORDER BY timestamp")
     suspend fun forSegment(segmentId: Long): List<LocationPointEntity>
+    @Query("SELECT * FROM location_points WHERE timestamp BETWEEN :from AND :to ORDER BY timestamp")
+    suspend fun between(from: Long, to: Long): List<LocationPointEntity>
 }
 
 @Dao
@@ -46,6 +51,8 @@ interface EventDao {
     @Query("SELECT * FROM events WHERE segmentId = :segmentId ORDER BY timestamp")
     suspend fun forSegment(segmentId: Long): List<EventEntity>
     @Query("SELECT * FROM events WHERE id = :id") suspend fun get(id: Long): EventEntity?
+    @Query("SELECT * FROM events WHERE timestamp BETWEEN :from AND :to ORDER BY timestamp")
+    suspend fun between(from: Long, to: Long): List<EventEntity>
     /** Eventos de conducción (sin los térmicos) en un rango de tiempo: los de un viaje. */
     @Query("SELECT * FROM events WHERE timestamp BETWEEN :from AND :to AND type NOT LIKE 'THERMAL%' ORDER BY timestamp")
     fun observeBetween(from: Long, to: Long): Flow<List<EventEntity>>

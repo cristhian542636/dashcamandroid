@@ -11,6 +11,7 @@ import dev.localdashcam.ui.gallery.PlayerScreen
 import dev.localdashcam.ui.onboarding.OnboardingScreen
 import dev.localdashcam.ui.record.RecordScreen
 import dev.localdashcam.ui.performance.PerformanceScreen
+import dev.localdashcam.ui.report.ReportScreen
 import dev.localdashcam.ui.settings.SettingsScreen
 import dev.localdashcam.ui.trips.TripDetailScreen
 import dev.localdashcam.ui.trips.TripsScreen
@@ -24,6 +25,8 @@ object Routes {
     const val PERFORMANCE = "performance"
     const val TRIPS = "trips"
     const val TRIP = "trip/{id}"
+    const val REPORT = "report/{id}"
+    fun report(eventId: Long) = "report/$eventId"
     fun player(id: Long) = "player/$id"
     fun trip(id: Long) = "trip/$id"
 }
@@ -61,6 +64,7 @@ fun AppNav(
                 onBack = { nav.popBackStack() },
                 // Saltar al clip anterior/siguiente sin apilar pantallas.
                 onOpen = { id -> nav.navigate(Routes.player(id)) { popUpTo(Routes.GALLERY) } },
+                onReport = { nav.navigate(Routes.report(it)) },
             )
         }
         composable(Routes.SETTINGS) {
@@ -78,8 +82,11 @@ fun AppNav(
                 tripId = entry.arguments?.getLong("id") ?: 0L,
                 onBack = { nav.popBackStack() },
                 onOpenClip = { nav.navigate(Routes.player(it)) },
-                onReport = {},
+                onReport = { nav.navigate(Routes.report(it)) },
             )
+        }
+        composable(Routes.REPORT, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            ReportScreen(eventId = entry.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() })
         }
         composable(Routes.PERFORMANCE) {
             PerformanceScreen(onBack = { nav.popBackStack() })

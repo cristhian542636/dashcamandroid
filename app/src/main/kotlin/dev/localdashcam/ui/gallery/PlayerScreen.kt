@@ -69,7 +69,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-fun PlayerScreen(segmentId: Long, onBack: () -> Unit, onOpen: (Long) -> Unit = {}) {
+fun PlayerScreen(
+    segmentId: Long,
+    onBack: () -> Unit,
+    onOpen: (Long) -> Unit = {},
+    onReport: (Long) -> Unit = {},
+) {
     val context = LocalContext.current
     val db = context.app.database
     val segment by remember(segmentId) { db.segments().observe(segmentId) }.collectAsStateWithLifecycle(null)
@@ -98,6 +103,7 @@ fun PlayerScreen(segmentId: Long, onBack: () -> Unit, onOpen: (Long) -> Unit = {
             onOlder = older?.let { { onOpen(it.id) } },
             onNewer = newer?.let { { onOpen(it.id) } },
             onDeleted = onBack,
+            onReport = onReport,
             modifier = Modifier.weight(1f).fillMaxHeight(),
         )
     }
@@ -145,6 +151,7 @@ private fun ClipDetails(
     onOlder: (() -> Unit)?,
     onNewer: (() -> Unit)?,
     onDeleted: () -> Unit,
+    onReport: (Long) -> Unit,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -180,9 +187,10 @@ private fun ClipDetails(
                         Labels.eventValue(e.type, e.value),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (e.type == "FORWARD_COLLISION" && e.details != null) {
+                if (e.details != null) {
                     Text(e.details, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
                 }
+                TextButton(onClick = { onReport(e.id) }) { Text("Informe de incidente (PDF)") }
                 TelemetryFormat.coordinates(e.latitude, e.longitude)?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
                 }

@@ -1,0 +1,342 @@
+package dev.localdashcam.report
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import android.media.MediaMetadataRetriever
+import dev.localdashcam.core.metadata.TelemetryFormat
+import dev.localdashcam.core.trips.RouteProjection
+import dev.localdashcam.data.AppDatabase
+import dev.localdashcam.data.EventEntity
+import dev.localdashcam.data.PlateReadEntity
+import dev.localdashcam.data.SegmentEntity
+import dev.localdashcam.ui.common.Format
+import dev.localdashcam.ui.common.Labels
+import dev.localdashcam.ui.trips.TripFormat
+import java.io.File
+import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Todo lo que va en el informe, ya reunido. */
+data class ReportData(
+    val event: EventEntity,
+    val clips: List<SegmentEntity>,
+    val hashes: Map<Long, String>,
+    /** (hora, km/h) desde 30 s antes hasta 30 s después. */
+    val speeds: List<Pair<Long, Float>>,
+    val route: List<Triple<Long, Double, Double>>,
+    val plates: List<PlateReadEntity>,
+    val nearbyEvents: List<EventEntity>,
+    /** Hora → cuadro del video. */
+    val frames: List<Pair<Long, Bitmap>>,
+)
+
+/**
+ * Informe de incidente en PDF, pensado para el seguro o una denuncia. Se arma en el celular
+ * con lo que ya está guardado; nada se envía a ningún lado salvo que tú lo compartas.
+ */
+class IncidentReport(private val context: Context, private val db: AppDatabase) {
+
+    fun outputDir(): File = File(context.cacheDir, "exports").apply { mkdirs() }
+
+    /** Reúne los datos (lento: lee video y calcula huellas). Llamar fuera del hilo principal. */
+    suspend fun collect(eventId: Long, onProgress: (String) -> Unit = {}): ReportData {
+        val event = db.events().get(eventId) ?: error("El evento ya no existe")
+        val t = event.timestamp
+        val clips = db.segments().overlapping(t - WINDOW_MS, t + WINDOW_MS).filter { File(it.filePath).exists() }
+
+        onProgress("Leyendo velocidades…")
+        val speeds = db.locations().between(t - WINDOW_MS, t + WINDOW_MS)
+            .mapNotNull { p -> p.speedKmh?.let { p.timestamp to it } }
+            .ifEmpty {
+                db.trips().pointsBetween(t - WINDOW_MS, t + WINDOW_MS).mapNotNull { p -> p.speedKmh?.let { p.timestamp to it } }
+            }
+        val route = db.trips().pointsBetween(t - ROUTE_MS, t + ROUTE_MS).map { Triple(it.timestamp, it.latitude, it.longitude) }
+
+        onProgress("Extrayendo imágenes del video…")
+        val frames = listOf(t - 2_000, t, t + 2_000).mapNotNull { at -> frameAt(clips, at)?.let { at to it } }
+
+        onProgress("Calculando huellas SHA-256 de los clips…")
+        val hashes = clips.associate { it.id to sha256(File(it.filePath)) }
+
+        return ReportData(
+            event = event,
+            clips = clips,
+            hashes = hashes,
+            speeds = speeds,
+            route = route,
+            plates = db.plates().forEvent(eventId),
+            nearbyEvents = db.events().between(t - WINDOW_MS, t + WINDOW_MS)
+                .filter { it.id != eventId && !it.type.startsWith("THERMAL") },
+            frames = frames,
+        )
+    }
+
+    private fun frameAt(clips: List<SegmentEntity>, at: Long): Bitmap? {
+        val clip = clips.firstOrNull { at >= it.startedAt && at <= (it.endedAt ?: Long.MAX_VALUE) } ?: return null
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(clip.filePath)
+            val us = (at - clip.startedAt) * 1000
+            retriever.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST, 960, 540)
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    /** Dibuja el PDF y lo guarda en la caché de la app (desde ahí se comparte). */
+    fun write(data: ReportData): File {
+        val doc = PdfDocument()
+        val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 1).create())
+        draw(page.canvas, data)
+        doc.finishPage(page)
+        if (data.clips.isNotEmpty()) {
+            val page2 = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 2).create())
+            drawClips(page2.canvas, data)
+            doc.finishPage(page2)
+        }
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(data.event.timestamp))
+        val file = File(outputDir(), "Informe_${stamp}.pdf")
+        file.outputStream().use { doc.writeTo(it) }
+        doc.close()
+        return file
+    }
+
+    // ------------------------------------------------------------------ dibujo
+
+    private val title = text(18f, bold = true)
+    private val h2 = text(12f, bold = true)
+    private val body = text(9.5f)
+    private val small = text(7.5f, color = GRAY)
+    private val mono = text(7f, mono = true)
+
+    private fun draw(c: Canvas, d: ReportData) {
+        val e = d.event
+        var y = MARGIN + 18f
+        c.drawText("Informe de incidente", MARGIN, y, title)
+        y += 14f
+        c.drawText(
+            "Dashcam Local · generado el ${Format.dateTime(System.currentTimeMillis())} en el celular",
+            MARGIN, y, small,
+        )
+        y += 22f
+
+        c.drawText("Evento", MARGIN, y, h2)
+        y += 14f
+        val rows = buildList {
+            add("Tipo" to Labels.eventType(e.type))
+            add("Fecha y hora" to longDate(e.timestamp))
+            add("Velocidad" to TelemetryFormat.speed(e.speedKmh))
+            Labels.eventValue(e.type, e.value).removePrefix(" · ").takeIf { it.isNotEmpty() }?.let { add("Medición" to it) }
+            e.details?.let { add("Detalle" to it) }
+            if (e.latitude != null && e.longitude != null) {
+                add("Ubicación" to (TelemetryFormat.coordinates(e.latitude, e.longitude) ?: ""))
+                add("Mapa" to TripFormat.mapsLink(e.latitude, e.longitude))
+            } else {
+                add("Ubicación" to "sin GPS en ese momento")
+            }
+            if (d.nearbyEvents.isNotEmpty()) {
+                add("Otros eventos ±30 s" to d.nearbyEvents.joinToString { "${Format.time(it.timestamp)} ${Labels.eventType(it.type)}" })
+            }
+        }
+        for ((k, v) in rows) {
+            c.drawText(k, MARGIN, y, small)
+            c.drawText(v, MARGIN + 110f, y, body)
+            y += 13f
+        }
+        y += 8f
+
+        // Tres cuadros del video.
+        c.drawText("Imágenes del video (2 s antes, momento del evento, 2 s después)", MARGIN, y, h2)
+        y += 8f
+        val gap = 6f
+        val fw = (CONTENT_W - 2 * gap) / 3
+        val fh = fw * 9f / 16f
+        if (d.frames.isEmpty()) {
+            y += 12f
+            c.drawText("El clip ya no está en el celular (no estaba protegido).", MARGIN, y, body)
+            y += 8f
+        } else {
+            for ((i, f) in d.frames.withIndex()) {
+                val r = RectF(MARGIN + i * (fw + gap), y, MARGIN + i * (fw + gap) + fw, y + fh)
+                c.drawBitmap(f.second, null, r, Paint(Paint.FILTER_BITMAP_FLAG))
+                c.drawText(Format.time(f.first), r.left, r.bottom + 10f, small)
+            }
+            y += fh + 14f
+        }
+        y += 10f
+
+        // Velocidad ±30 s.
+        c.drawText("Velocidad (30 s antes y después)", MARGIN, y, h2)
+        y += 6f
+        val chart = RectF(MARGIN + 28f, y, PAGE_W - MARGIN, y + 110f)
+        drawSpeedChart(c, chart, d.speeds, e.timestamp)
+        y = chart.bottom + 26f
+
+        // Recorrido ±2 min y patentes, lado a lado.
+        val half = (CONTENT_W - 12f) / 2
+        c.drawText("Recorrido (2 min antes y después)", MARGIN, y, h2)
+        c.drawText("Patentes leídas en el video", MARGIN + half + 12f, y, h2)
+        y += 6f
+        val routeBox = RectF(MARGIN, y, MARGIN + half, minOf(y + 150f, PAGE_H - MARGIN - 20f))
+        drawRoute(c, routeBox, d.route, e)
+        var py = y + 14f
+        val px = MARGIN + half + 12f
+        if (d.plates.isEmpty()) {
+            c.drawText("Ninguna (o todavía se están procesando).", px, py, body)
+        } else {
+            for (p in d.plates.take(8)) {
+                c.drawText(p.text, px, py, text(12f, bold = true, mono = true))
+                c.drawText(
+                    "${(p.confidence * 100).toInt()}% · ${p.votes} cuadros · ${Format.time(p.timestamp)}",
+                    px + 90f, py, small,
+                )
+                py += 16f
+            }
+            c.drawText("La lectura automática puede equivocarse: verifícala en el video.", px, py + 4f, small)
+        }
+
+        c.drawText(
+            "Las huellas SHA-256 de los clips (página 2) permiten comprobar que el video no se modificó.",
+            MARGIN, PAGE_H - MARGIN, small,
+        )
+    }
+
+    private fun drawClips(c: Canvas, d: ReportData) {
+        var y = MARGIN + 18f
+        c.drawText("Clips de video", MARGIN, y, h2)
+        y += 16f
+        for (clip in d.clips) {
+            val f = File(clip.filePath)
+            c.drawText(f.name, MARGIN, y, body)
+            y += 12f
+            c.drawText(
+                "${Format.time(clip.startedAt)} – ${clip.endedAt?.let { Format.time(it) } ?: "?"} · " +
+                    "${clip.resolution}${clip.fps} · ${clip.codec} · ${Format.bytes(clip.sizeBytes)}" +
+                    if (clip.locked) " · protegido" else " · NO protegido: se borrará con el tiempo",
+                MARGIN, y, small,
+            )
+            y += 11f
+            c.drawText("SHA-256: ${d.hashes[clip.id] ?: "—"}", MARGIN, y, mono)
+            y += 18f
+        }
+        y += 6f
+        for (line in listOf(
+            "Para verificar un clip en una computadora:",
+            "  Windows:  certutil -hashfile ARCHIVO.mp4 SHA256",
+            "  macOS / Linux:  shasum -a 256 ARCHIVO.mp4",
+            "El resultado debe coincidir exactamente con la huella de arriba.",
+        )) {
+            c.drawText(line, MARGIN, y, if (line.startsWith("  ")) mono else body)
+            y += 12f
+        }
+    }
+
+    private fun drawSpeedChart(c: Canvas, r: RectF, speeds: List<Pair<Long, Float>>, t0: Long) {
+        val grid = Paint().apply { color = LIGHT_GRAY; strokeWidth = 0.5f }
+        val maxV = maxOf(20f, (speeds.maxOfOrNull { it.second } ?: 0f) * 1.15f)
+        val step = if (maxV > 80) 40 else 20
+        var v = 0
+        while (v <= maxV) {
+            val y = r.bottom - v / maxV * r.height()
+            c.drawLine(r.left, y, r.right, y, grid)
+            c.drawText("$v", r.left - 22f, y + 3f, small)
+            v += step
+        }
+        fun x(t: Long) = r.left + ((t - t0 + WINDOW_MS).toFloat() / (2 * WINDOW_MS)) * r.width()
+        for (s in listOf(-30, -15, 0, 15, 30)) {
+            val xx = x(t0 + s * 1000L)
+            c.drawText(if (s == 0) "evento" else "${if (s > 0) "+" else ""}$s s", xx - 10f, r.bottom + 11f, small)
+        }
+        c.drawText("km/h", r.left - 26f, r.top - 3f, small)
+        // Momento del evento.
+        c.drawLine(x(t0), r.top, x(t0), r.bottom, Paint().apply { color = EVENT_RED; strokeWidth = 1f })
+        if (speeds.size < 2) {
+            c.drawText("Sin datos de velocidad (sin GPS).", r.left + 8f, r.centerY(), body)
+            return
+        }
+        val path = Path()
+        speeds.forEachIndexed { i, (t, s) ->
+            val px = x(t)
+            val py = r.bottom - s / maxV * r.height()
+            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        c.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = SERIES; style = Paint.Style.STROKE; strokeWidth = 1.5f
+            strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+        })
+    }
+
+    private fun drawRoute(c: Canvas, r: RectF, route: List<Triple<Long, Double, Double>>, e: EventEntity) {
+        c.drawRect(r, Paint().apply { color = LIGHT_GRAY; style = Paint.Style.STROKE; strokeWidth = 0.5f })
+        val lats = route.map { it.second } + listOfNotNull(e.latitude)
+        val lons = route.map { it.third } + listOfNotNull(e.longitude)
+        if (lats.isEmpty()) {
+            c.drawText("Sin GPS.", r.left + 8f, r.top + 16f, body)
+            return
+        }
+        val proj = RouteProjection(lats, lons, r.width(), r.height(), padding = 12f)
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = SERIES; style = Paint.Style.STROKE; strokeWidth = 1.5f; strokeCap = Paint.Cap.ROUND
+        }
+        for (i in 1 until route.size) {
+            val a = route[i - 1]
+            val b = route[i]
+            if (b.first - a.first > 60_000) continue
+            c.drawLine(r.left + proj.x(a.third), r.top + proj.y(a.second), r.left + proj.x(b.third), r.top + proj.y(b.second), line)
+        }
+        if (e.latitude != null && e.longitude != null) {
+            val cx = r.left + proj.x(e.longitude)
+            val cy = r.top + proj.y(e.latitude)
+            c.drawCircle(cx, cy, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+            c.drawCircle(cx, cy, 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = EVENT_RED })
+        }
+        c.drawText("Norte arriba · punto rojo = evento", r.left + 4f, r.bottom - 4f, small)
+    }
+
+    private fun text(size: Float, bold: Boolean = false, mono: Boolean = false, color: Int = Color.BLACK) =
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = size
+            this.color = color
+            typeface = Typeface.create(if (mono) Typeface.MONOSPACE else Typeface.SANS_SERIF, if (bold) Typeface.BOLD else Typeface.NORMAL)
+        }
+
+    private fun longDate(ms: Long): String =
+        SimpleDateFormat("EEEE d 'de' MMMM 'de' yyyy, HH:mm:ss", Locale("es")).format(Date(ms))
+
+    companion object {
+        private const val PAGE_W = 595 // A4 en puntos
+        private const val PAGE_H = 842
+        private const val MARGIN = 40f
+        private const val CONTENT_W = PAGE_W - 2 * MARGIN
+        private const val WINDOW_MS = 30_000L
+        private const val ROUTE_MS = 120_000L
+        private val GRAY = Color.rgb(110, 110, 110)
+        private val LIGHT_GRAY = Color.rgb(200, 200, 200)
+        private val SERIES = Color.rgb(25, 118, 210)
+        private val EVENT_RED = Color.rgb(211, 47, 47)
+
+        fun sha256(file: File): String {
+            val md = MessageDigest.getInstance("SHA-256")
+            file.inputStream().buffered(1 shl 20).use { input ->
+                val buf = ByteArray(1 shl 20)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            return md.digest().joinToString("") { "%02x".format(it) }
+        }
+    }
+}
