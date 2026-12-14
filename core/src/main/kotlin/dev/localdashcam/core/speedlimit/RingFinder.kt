@@ -23,6 +23,7 @@ class RgbImage(val width: Int, val height: Int, val data: ByteArray = ByteArray(
         fun fromRgba(
             rgba: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int, rotationDegrees: Int,
             left: Float, top: Float, right: Float, bottom: Float,
+            reuse: RgbImage? = null,
         ): RgbImage {
             val rotation = ((rotationDegrees % 360) + 360) % 360
             val swap = rotation == 90 || rotation == 270
@@ -32,7 +33,7 @@ class RgbImage(val width: Int, val height: Int, val data: ByteArray = ByteArray(
             val x1 = (right * uw).toInt().coerceIn(x0 + 1, uw)
             val y0 = (top * uh).toInt().coerceIn(0, uh - 1)
             val y1 = (bottom * uh).toInt().coerceIn(y0 + 1, uh)
-            val out = RgbImage(x1 - x0, y1 - y0)
+            val out = reuse?.takeIf { it.width == x1 - x0 && it.height == y1 - y0 } ?: RgbImage(x1 - x0, y1 - y0)
             var o = 0
             for (uy in y0 until y1) for (ux in x0 until x1) {
                 val sx: Int
@@ -71,19 +72,33 @@ object RingFinder {
     private const val INSET = 0.12f
     private const val MAX_RINGS = 6
 
+    // Búferes reutilizados entre llamadas (solo se usa desde el hilo de la IA).
+    private var scratchMask = BooleanArray(0)
+    private var scratchVisited = BooleanArray(0)
+    private var scratchStack = IntArray(0)
+    private var scratchPts = IntArray(0)
+
+    @Synchronized
     fun find(img: RgbImage): List<RingBox> {
         val w = img.width
         val h = img.height
-        val mask = BooleanArray(w * h)
+        val n0 = w * h
+        if (scratchMask.size < n0) {
+            scratchMask = BooleanArray(n0); scratchVisited = BooleanArray(n0)
+            scratchStack = IntArray(n0); scratchPts = IntArray(n0)
+        } else {
+            scratchVisited.fill(false, 0, n0)
+        }
+        val mask = scratchMask
         for (y in 0 until h) for (x in 0 until w) {
             val r = img.r(x, y)
             mask[y * w + x] = r >= MIN_RED && r - max(img.g(x, y), img.b(x, y)) >= MIN_RED_MARGIN
         }
-        val visited = BooleanArray(w * h)
-        val stack = IntArray(w * h)
-        val pts = IntArray(w * h)
+        val visited = scratchVisited
+        val stack = scratchStack
+        val pts = scratchPts
         val found = ArrayList<RingBox>()
-        for (start in 0 until w * h) {
+        for (start in 0 until n0) {
             if (!mask[start] || visited[start]) continue
             var sp = 0
             var n = 0

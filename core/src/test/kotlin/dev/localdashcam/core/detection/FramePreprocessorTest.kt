@@ -75,4 +75,22 @@ class FramePreprocessorTest {
         assertEquals(0.5f, lb.toSourceX(0.5f), 1e-4f)
         assertEquals(0f, lb.toSourceY(12f / 384f), 1e-4f)
     }
+
+    @Test
+    fun `al reducir a la mitad promedia 2x2 en vez de saltar pixeles`() {
+        // Columnas alternadas negro/blanco: con vecino más cercano saldría todo negro o todo blanco.
+        val w = 1280; val h = 720
+        val buf = ByteBuffer.allocate(w * h * 4)
+        for (y in 0 until h) for (x in 0 until w) {
+            val v = if (x % 2 == 0) 0 else 255
+            val i = (y * w + x) * 4
+            buf.put(i, v.toByte()); buf.put(i + 1, v.toByte()); buf.put(i + 2, v.toByte()); buf.put(i + 3, -1)
+        }
+        val p = FramePreprocessor(640, 384)
+        p.process(buf, w, h, w * 4, 0)
+        assertEquals(128.0, r(p, 320, 200).toDouble(), 1.0)
+        // Con rotación también.
+        p.process(buf, w, h, w * 4, 180)
+        assertEquals(128.0, r(p, 100, 100).toDouble(), 1.0)
+    }
 }

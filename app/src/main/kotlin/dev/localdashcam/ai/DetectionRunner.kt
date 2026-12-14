@@ -73,6 +73,7 @@ class DetectionRunner(
     private var signUnavailable = false
     private var signs: List<AiSign> = emptyList()
     private val crop = FloatArray(RingFinder.SIZE * RingFinder.SIZE)
+    private var lastSignRegion: RgbImage? = null
     private var sumSign = 0.0
     private var signFrames = 0
     private var lastRunMs = 0L
@@ -116,7 +117,8 @@ class DetectionRunner(
                 signRegion = RgbImage.fromRgba(
                     plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride,
                     image.imageInfo.rotationDegrees, SIGN_LEFT, SIGN_TOP, SIGN_RIGHT, SIGN_BOTTOM,
-                )
+                    reuse = lastSignRegion,
+                ).also { lastSignRegion = it }
             }
             preprocessor.process(
                 plane.buffer, image.width, image.height, plane.rowStride,

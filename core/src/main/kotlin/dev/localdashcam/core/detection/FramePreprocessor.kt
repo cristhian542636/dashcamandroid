@@ -7,7 +7,8 @@ import java.nio.ByteBuffer
  * float32 NCHW [1, 3, alto, ancho], RGB en 0..1, con letterbox gris 114 y la rotación
  * aplicada para que el cuadro quede "derecho" (igual que lo ve el conductor).
  *
- * Muestreo por vecino más cercano: con 640x360 de entrada la escala es ~1 y no hace falta más.
+ * Muestreo por vecino más cercano; si el cuadro es el doble o más que el modelo (1280x720 →
+ * 640x360) promedia bloques de 2x2 para no perder líneas finas ni crear "escalones".
  * Reutiliza sus tablas entre cuadros; no es seguro usarlo desde varios hilos a la vez.
  */
 class FramePreprocessor(val modelWidth: Int = 640, val modelHeight: Int = 384) {
@@ -38,6 +39,7 @@ class FramePreprocessor(val modelWidth: Int = 640, val modelHeight: Int = 384) {
         val uprightW = if (swap) height else width
         val uprightH = if (swap) width else height
         val lb = prepare(uprightW, uprightH)
+        val box2 = lb.scale <= 0.5f
 
         val plane = modelWidth * modelHeight
         val out = output
@@ -59,21 +61,40 @@ class FramePreprocessor(val modelWidth: Int = 640, val modelHeight: Int = 384) {
                     continue
                 }
                 // Coordenadas en el búfer original según la rotación.
-                val sx: Int
-                val sy: Int
-                when (rotation) {
-                    0 -> { sx = ux; sy = uy }
-                    90 -> { sx = uy; sy = height - 1 - ux }
-                    180 -> { sx = width - 1 - ux; sy = height - 1 - uy }
-                    else -> { sx = width - 1 - uy; sy = ux }
+                val i = srcIndex(ux, uy, rotation, width, height, rowStride, pixelStride)
+                if (!box2) {
+                    out[o] = NORM[rgba.get(i).toInt() and 0xFF]
+                    out[plane + o] = NORM[rgba.get(i + 1).toInt() and 0xFF]
+                    out[2 * plane + o] = NORM[rgba.get(i + 2).toInt() and 0xFF]
+                    continue
                 }
-                val i = sy * rowStride + sx * pixelStride
-                out[o] = NORM[rgba.get(i).toInt() and 0xFF]
-                out[plane + o] = NORM[rgba.get(i + 1).toInt() and 0xFF]
-                out[2 * plane + o] = NORM[rgba.get(i + 2).toInt() and 0xFF]
+                // Bloque 2x2: el píxel elegido y sus vecinos de arriba/izquierda.
+                val ux0 = if (ux > 0) ux - 1 else ux
+                val uy0 = if (uy > 0) uy - 1 else uy
+                val a = srcIndex(ux0, uy0, rotation, width, height, rowStride, pixelStride)
+                val b = srcIndex(ux, uy0, rotation, width, height, rowStride, pixelStride)
+                val c = srcIndex(ux0, uy, rotation, width, height, rowStride, pixelStride)
+                for (ch in 0 until 3) {
+                    val sum = (rgba.get(i + ch).toInt() and 0xFF) + (rgba.get(a + ch).toInt() and 0xFF) +
+                        (rgba.get(b + ch).toInt() and 0xFF) + (rgba.get(c + ch).toInt() and 0xFF)
+                    out[ch * plane + o] = sum * QUARTER_NORM
+                }
             }
         }
         return lb
+    }
+
+    @Suppress("NOTHING_TO_INLINE")
+    private inline fun srcIndex(ux: Int, uy: Int, rotation: Int, width: Int, height: Int, rowStride: Int, pixelStride: Int): Int {
+        val sx: Int
+        val sy: Int
+        when (rotation) {
+            0 -> { sx = ux; sy = uy }
+            90 -> { sx = uy; sy = height - 1 - ux }
+            180 -> { sx = width - 1 - ux; sy = height - 1 - uy }
+            else -> { sx = width - 1 - uy; sy = ux }
+        }
+        return sy * rowStride + sx * pixelStride
     }
 
     private fun prepare(uprightW: Int, uprightH: Int): Letterbox {
@@ -96,5 +117,6 @@ class FramePreprocessor(val modelWidth: Int = 640, val modelHeight: Int = 384) {
     companion object {
         private const val PAD = 114f / 255f
         private val NORM = FloatArray(256) { it / 255f }
+        private const val QUARTER_NORM = 1f / (4 * 255f)
     }
 }
