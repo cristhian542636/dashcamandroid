@@ -5,6 +5,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.localdashcam.ai.AiPhase
 import dev.localdashcam.app
 import dev.localdashcam.core.metadata.TelemetryFormat
 import dev.localdashcam.core.thermal.ThermalStatus
@@ -64,6 +66,7 @@ import dev.localdashcam.ui.common.Format
 import dev.localdashcam.ui.theme.LockAmber
 import dev.localdashcam.ui.theme.RecordRed
 import kotlinx.coroutines.delay
+import java.util.Locale
 
 private const val BANNER_MS = 6_000L
 private const val REDIM_AFTER_MS = 15_000L
@@ -125,6 +128,7 @@ fun RecordScreen(
             },
     ) {
         CameraPreview(Modifier.fillMaxSize())
+        AiLayer(debug = settings.debugOverlay, aiEnabled = settings.aiEnabled && state.recording)
 
         StatusBar(state, now, Modifier.align(Alignment.TopStart).fillMaxWidth())
 
@@ -156,6 +160,46 @@ fun RecordScreen(
             onDim = { dimmed = true },
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
         )
+    }
+}
+
+/**
+ * Capa de IA sobre la vista previa: en modo depuración, cajas y carril; siempre, un marco
+ * rojo que parpadea cuando salta el aviso de colisión, y una etiqueta con el estado de la IA.
+ */
+@Composable
+private fun AiLayer(debug: Boolean, aiEnabled: Boolean) {
+    val hub = LocalContext.current.app.recorderHub
+    val ai by hub.ai.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxSize()) {
+        if (debug && aiEnabled) DetectionOverlay(ai, Modifier.fillMaxSize())
+
+        var flash by remember { mutableStateOf(false) }
+        LaunchedEffect(ai.lastAlertAtMs) {
+            if (ai.lastAlertAtMs == null) return@LaunchedEffect
+            repeat(6) {
+                flash = !flash
+                delay(200)
+            }
+            flash = false
+        }
+        if (flash) Box(Modifier.fillMaxSize().border(12.dp, RecordRed))
+
+        if (aiEnabled) {
+            val (text, color) = when (ai.phase) {
+                AiPhase.RUNNING -> "IA ${ai.backend ?: ""} ${String.format(Locale.getDefault(), "%.0f", ai.fps)} fps" to Color.White
+                AiPhase.LOADING -> "IA cargando…" to Color.White
+                AiPhase.PAUSED_THERMAL -> "IA en pausa (calor)" to LockAmber
+                AiPhase.UNAVAILABLE -> "IA no disponible" to RecordRed
+                AiPhase.OFF -> "IA apagada" to Color.Gray
+            }
+            Text(
+                text, color = color, fontSize = 12.sp,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 44.dp, end = 12.dp)
+                    .clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
     }
 }
 

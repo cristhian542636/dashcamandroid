@@ -56,7 +56,11 @@ fun AppNav(
             )
         }
         composable(Routes.SETTINGS) {
-            SettingsScreen(onBack = { nav.popBackStack() }, onPermissions = { nav.navigate(Routes.ONBOARDING) })
+            SettingsScreen(
+                onBack = { nav.popBackStack() },
+                onPermissions = { nav.navigate(Routes.ONBOARDING) },
+                onPerformance = {},
+            )
         }
     }
 }

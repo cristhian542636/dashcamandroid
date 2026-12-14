@@ -153,7 +153,7 @@ class ForwardCollisionEstimator(var config: CollisionConfig = CollisionConfig())
         return ttc to (-slope * metersPerUnit)
     }
 
-    private companion object {
+    companion object {
         const val MIN_HALF_WIDTH = 0.02
         const val FIT_WINDOW_MS = 1_000L
     }

@@ -26,6 +26,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -39,7 +40,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.localdashcam.BuildConfig
+import dev.localdashcam.alert.AlertPlayer
 import dev.localdashcam.app
+import dev.localdashcam.data.AiBackend
 import dev.localdashcam.core.model.Resolution
 import dev.localdashcam.core.model.VideoCodec
 import dev.localdashcam.data.ScreenMode
@@ -52,7 +55,7 @@ import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onPermissions: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onPermissions: () -> Unit, onPerformance: () -> Unit) {
     val context = LocalContext.current
     val store = context.app.settings
     val s by store.settings.collectAsStateWithLifecycle(Settings())
@@ -145,6 +148,66 @@ fun SettingsScreen(onBack: () -> Unit, onPermissions: () -> Unit) {
             }) { Text("Restablecer umbrales") }
 
             HorizontalDivider()
+            Section("IA: detección y aviso de colisión")
+            Text(
+                "Detecta autos, buses, camiones, motos, bicicletas, peatones y semáforos con un modelo " +
+                    "que corre en el celular. Si el auto de adelante se acerca rápido en tu carril, suena " +
+                    "un aviso por los parlantes del auto (Bluetooth) o del celular.",
+                style = MaterialTheme.typography.bodySmall, color = Color.Gray,
+            )
+            SwitchRow("Detección con IA", s.aiEnabled) { v -> update { it.copy(aiEnabled = v) } }
+            SwitchRow("Aviso sonoro de colisión frontal", s.collisionAlertEnabled, enabled = s.aiEnabled) { v ->
+                update { it.copy(collisionAlertEnabled = v) }
+            }
+            SliderRow(
+                { "Avisar si el choque sería en menos de ${fmt(it)} s (más alto = avisa antes, y más seguido)" },
+                s.ttcThresholdS, 1.0f..3.5f, steps = 24,
+            ) { v -> update { it.copy(ttcThresholdS = round1(v)) } }
+            SliderRow(
+                { "Avisar solo yendo a más de ${(it / 5).toInt() * 5} km/h" },
+                s.collisionMinSpeedKmh.toFloat(), 0f..60f, steps = 11,
+            ) { v -> update { it.copy(collisionMinSpeedKmh = (v / 5).toInt() * 5) } }
+            val alertPlayer = remember { AlertPlayer(context) }
+            DisposableEffect(Unit) { onDispose { alertPlayer.release() } }
+            OutlinedButton(onClick = { alertPlayer.play() }) { Text("Probar sonido del aviso") }
+            Text(
+                "Suena con el volumen multimedia. Con el auto conectado por Bluetooth debe oírse por sus parlantes.",
+                style = MaterialTheme.typography.bodySmall, color = Color.Gray,
+            )
+
+            SwitchRow("Modo depuración: cajas y carril sobre la vista previa", s.debugOverlay) { v ->
+                update { it.copy(debugOverlay = v) }
+            }
+            Text(
+                "Calibración del carril: con el modo depuración activo, el trapecio verde debe cubrir tu " +
+                    "carril y su borde superior quedar en el horizonte.",
+                style = MaterialTheme.typography.bodySmall, color = Color.Gray,
+            )
+            SliderRow(
+                { "Centro del carril: ${Math.round(it * 100)}% del ancho" }, s.laneCenterX, 0.3f..0.7f, steps = 39,
+            ) { v -> update { it.copy(laneCenterX = Math.round(v * 100) / 100f) } }
+            SliderRow(
+                { "Horizonte: ${Math.round(it * 100)}% desde arriba" }, s.horizonY, 0.25f..0.7f, steps = 44,
+            ) { v -> update { it.copy(horizonY = Math.round(v * 100) / 100f) } }
+            Choice(
+                "Dónde corre la IA",
+                AiBackend.entries.map { it to it.label },
+                s.aiBackend,
+            ) { b -> update { it.copy(aiBackend = b) } }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onPerformance) { Text("Rendimiento de la IA") }
+                OutlinedButton(onClick = {
+                    val d = Settings()
+                    update {
+                        it.copy(
+                            ttcThresholdS = d.ttcThresholdS, collisionMinSpeedKmh = d.collisionMinSpeedKmh,
+                            laneCenterX = d.laneCenterX, horizonY = d.horizonY, aiBackend = d.aiBackend,
+                        )
+                    }
+                }) { Text("Restablecer IA") }
+            }
+
+            HorizontalDivider()
             Section("Sistema")
             OutlinedButton(onClick = onPermissions) { Text("Permisos y batería") }
             OutlinedButton(onClick = {
@@ -168,10 +231,10 @@ private fun Section(title: String) {
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SwitchRow(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Text(label, Modifier.weight(1f), color = if (enabled) Color.Unspecified else Color.Gray)
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
 
