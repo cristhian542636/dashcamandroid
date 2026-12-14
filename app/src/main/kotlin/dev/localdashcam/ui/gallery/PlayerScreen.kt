@@ -1,5 +1,6 @@
 package dev.localdashcam.ui.gallery
 
+import dev.localdashcam.plates.PlateScanner
 import androidx.compose.material.icons.filled.Search
 import kotlin.math.roundToInt
 import androidx.compose.material3.LinearProgressIndicator
@@ -201,7 +202,9 @@ private fun ClipDetails(
                     Text(e.details, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
                 }
                 EventPlates(e)
-                TextButton(onClick = { onReport(e.id) }) { Text("Informe de incidente (PDF)") }
+                TextButton(onClick = { onReport(e.id) }) {
+                    Text(if (e.type == PlateScanner.TYPE_CLIP_SCAN) "Informe del clip (PDF)" else "Informe de incidente (PDF)")
+                }
                 TelemetryFormat.coordinates(e.latitude, e.longitude)?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
                 }
@@ -209,35 +212,38 @@ private fun ClipDetails(
         }
         HorizontalDivider()
 
-        // Lectura de patentes a pedido: alrededor del momento que se está viendo.
-        OutlinedButton(onClick = {
-            val at = s.startedAt + positionMs().coerceAtLeast(0)
-            scope.launch {
-                withContext(Dispatchers.IO) {
-                    val point = db.locations().between(at - 3_000, at + 3_000).minByOrNull { kotlin.math.abs(it.timestamp - at) }
-                    val id = db.events().insert(
-                        EventEntity(
-                            type = "PLATE_SCAN",
-                            timestamp = at,
-                            segmentId = s.id,
-                            latitude = point?.latitude,
-                            longitude = point?.longitude,
-                            speedKmh = point?.speedKmh,
-                            value = null,
-                            details = "Pedida desde el reproductor",
-                        ),
-                    )
-                    context.app.plateScanner.enqueue(id)
+        // Patentes de todo el clip, a pedido, sin necesidad de un evento.
+        val clipScan = events.lastOrNull { it.type == PlateScanner.TYPE_CLIP_SCAN }
+        if (clipScan == null) {
+            OutlinedButton(onClick = {
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        val point = db.locations().forSegment(s.id).firstOrNull()
+                        val id = db.events().insert(
+                            EventEntity(
+                                type = PlateScanner.TYPE_CLIP_SCAN,
+                                timestamp = s.startedAt,
+                                segmentId = s.id,
+                                latitude = point?.latitude,
+                                longitude = point?.longitude,
+                                speedKmh = point?.speedKmh,
+                                value = null,
+                                details = "Todo el clip (${Format.duration(s.durationMs ?: 0)})",
+                            ),
+                        )
+                        context.app.plateScanner.enqueue(id)
+                    }
+                    Toast.makeText(context, "Leyendo las patentes de todo el clip…", Toast.LENGTH_SHORT).show()
                 }
-                Toast.makeText(context, "Leyendo patentes alrededor de ${Format.time(at)}…", Toast.LENGTH_SHORT).show()
+            }, modifier = Modifier.fillMaxWidth(), enabled = s.endedAt != null) {
+                Icon(Icons.Filled.Search, null); Text(" Leer patentes de todo el clip")
             }
-        }, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Filled.Search, null); Text(" Leer patentes en este momento (±10 s)")
+            Text(
+                "Revisa el video completo (3 cuadros por segundo) y arma un informe PDF de este clip. " +
+                    "Un clip de 1 minuto tarda 1 a 2 minutos.",
+                style = MaterialTheme.typography.labelSmall, color = Color.Gray,
+            )
         }
-        Text(
-            "Pausa el video donde se ve el vehículo y toca el botón. Se revisan 10 s antes y 10 s después.",
-            style = MaterialTheme.typography.labelSmall, color = Color.Gray,
-        )
 
         OutlinedButton(onClick = {
             scope.launch(Dispatchers.IO) {
@@ -301,12 +307,14 @@ private fun EventPlates(e: EventEntity) {
     val plates by remember(e.id) { context.app.database.plates().observeForEvents(listOf(e.id)) }
         .collectAsStateWithLifecycle(emptyList())
     val busy = e.id in scan.pending
-    plates.forEach { p ->
+    val whole = e.type == PlateScanner.TYPE_CLIP_SCAN
+    // En el clip completo se ordenan por hora; en un evento, las más votadas primero.
+    (if (whole) plates.sortedBy { it.timestamp } else plates).forEach { p ->
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val bmp = remember(p.cropPath) { p.cropPath?.let { BitmapFactory.decodeFile(it)?.asImageBitmap() } }
             if (bmp != null) Image(bmp, null, Modifier.height(28.dp))
             Text(p.text, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-            Text("${p.votes} cuadros", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+            Text("${Format.time(p.timestamp)} · ${p.votes} cuadros", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
         }
     }
     when {
@@ -315,8 +323,18 @@ private fun EventPlates(e: EventEntity) {
             LinearProgressIndicator(progress = { scan.progress }, modifier = Modifier.fillMaxWidth())
         }
         busy -> Text("Patentes: en cola (se leen cuando se cierra el clip)", style = MaterialTheme.typography.bodySmall)
-        else -> TextButton(onClick = { scanner.enqueue(e.id) }) {
-            Text(if (plates.isEmpty()) "Leer patentes (±10 s)" else "Volver a leer patentes")
+        else -> {
+            if (whole && plates.isEmpty()) {
+                Text("No se encontraron patentes legibles en este clip.", style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = { scanner.enqueue(e.id) }) {
+                Text(
+                    when {
+                        plates.isNotEmpty() || whole -> "Volver a leer patentes"
+                        else -> "Leer patentes (±10 s)"
+                    },
+                )
+            }
         }
     }
 }

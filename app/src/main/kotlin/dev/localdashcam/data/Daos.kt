@@ -56,7 +56,7 @@ interface EventDao {
     @Query("SELECT * FROM events WHERE timestamp BETWEEN :from AND :to ORDER BY timestamp")
     suspend fun between(from: Long, to: Long): List<EventEntity>
     /** Eventos de conducción (sin los térmicos) en un rango de tiempo: los de un viaje. */
-    @Query("SELECT * FROM events WHERE timestamp BETWEEN :from AND :to AND type NOT LIKE 'THERMAL%' ORDER BY timestamp")
+    @Query("SELECT * FROM events WHERE timestamp BETWEEN :from AND :to AND type NOT LIKE 'THERMAL%' AND type NOT IN ('PLATE_SCAN', 'CLIP_SCAN') ORDER BY timestamp")
     fun observeBetween(from: Long, to: Long): Flow<List<EventEntity>>
 }
 
@@ -75,7 +75,7 @@ interface TripDao {
     @Query("SELECT * FROM trips ORDER BY startedAt DESC LIMIT 1") suspend fun latest(): TripEntity?
     @Query(
         """SELECT trips.*, (SELECT COUNT(*) FROM events e WHERE e.timestamp BETWEEN trips.startedAt AND trips.endedAt
-           AND e.type NOT LIKE 'THERMAL%' AND e.type NOT IN ('GREEN_LIGHT', 'LEAD_DEPARTED')) AS eventCount FROM trips ORDER BY startedAt DESC""",
+           AND e.type NOT LIKE 'THERMAL%' AND e.type NOT IN ('GREEN_LIGHT', 'LEAD_DEPARTED', 'PLATE_SCAN', 'CLIP_SCAN')) AS eventCount FROM trips ORDER BY startedAt DESC""",
     )
     fun observeSummaries(): Flow<List<TripSummary>>
     @Insert suspend fun insertPoint(point: TripPointEntity)

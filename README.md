@@ -85,9 +85,12 @@ mientras manejas, con el aire acondicionado encendido.
   un minuto por evento.
 - En el reproductor se ven las patentes con su recorte y cuántos cuadros coincidieron. Hay un
   botón para leerlas a mano en cualquier evento (o volver a leerlas).
-- **Lectura a pedido (0.3.1):** en cualquier clip, pausa el video donde se ve el vehículo y toca
-  *Leer patentes en este momento (±10 s)*. Queda un evento "Lectura de patentes" con el resultado,
-  que también puede ir en el informe PDF.
+- **Patentes de todo un clip, sin evento (0.3.2):** en el reproductor, *Leer patentes de todo el
+  clip* revisa el video completo a 3 cuadros/s y lista cada patente con su recorte y la hora en
+  que se vio. *Informe del clip (PDF)* arma un informe de ese video: fecha, duración, lugar de
+  inicio y final, velocidad máxima, imágenes de inicio/mitad/final, gráfico de velocidad,
+  recorrido, todas las patentes con foto y la huella SHA-256 del clip. Un clip de 1 minuto tarda
+  1 a 2 minutos en leerse.
 
 ## Privacidad
 

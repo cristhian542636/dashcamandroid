@@ -81,7 +81,7 @@ fun ReportScreen(eventId: Long, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Informe de incidente") },
+                title = { Text("Informe") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") } },
             )
         },

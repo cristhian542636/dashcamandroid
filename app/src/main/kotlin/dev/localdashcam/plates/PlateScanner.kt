@@ -95,9 +95,13 @@ class PlateScanner(private val context: Context) {
     private suspend fun scanEvent(eventId: Long): Outcome = mutex.withLock {
         val db = context.app.database
         val event = db.events().get(eventId) ?: return Outcome.GONE
-        val from = event.timestamp - WINDOW_MS
-        val to = event.timestamp + WINDOW_MS
-        val segments = db.segments().overlapping(from, to)
+        // Clip completo: de principio a fin de ese clip. Si no, ±10 s alrededor del evento.
+        val whole = event.type == TYPE_CLIP_SCAN
+        val clip = if (whole) event.segmentId?.let { db.segments().get(it) } ?: return Outcome.GONE else null
+        val from = clip?.startedAt ?: (event.timestamp - WINDOW_MS)
+        val to = clip?.let { it.endedAt ?: return Outcome.NOT_READY } ?: (event.timestamp + WINDOW_MS)
+        val step = if (whole) WHOLE_CLIP_STEP_MS else STEP_MS
+        val segments = if (clip != null) listOf(clip) else db.segments().overlapping(from, to)
         if (segments.isEmpty()) return Outcome.GONE
         // El clip que se está grabando todavía no se puede abrir: hay que esperar a que se cierre.
         if (segments.any { it.status == SegmentStatus.RECORDING }) return Outcome.NOT_READY
@@ -114,10 +118,10 @@ class PlateScanner(private val context: Context) {
         try {
             val retrievers = HashMap<Long, MediaMetadataRetriever>()
             try {
-                val steps = ((to - from) / STEP_MS).toInt()
+                val steps = ((to - from) / step).toInt()
                 for (i in 0..steps) {
                     waitIfHot()
-                    val t = from + i * STEP_MS
+                    val t = from + i * step
                     val seg = segments.firstOrNull { covers(it, t) } ?: continue
                     val mmr = retrievers.getOrPut(seg.id) {
                         MediaMetadataRetriever().apply { runCatching { setDataSource(seg.filePath) } }
@@ -142,7 +146,7 @@ class PlateScanner(private val context: Context) {
             reader.close()
         }
 
-        val results = voter.results()
+        val results = voter.results(max = if (whole) 30 else 6)
         db.plates().forEvent(eventId).forEach { old -> old.cropPath?.let { File(it).delete() } }
         db.plates().deleteForEvent(eventId)
         for (r in results) {
@@ -182,6 +186,9 @@ class PlateScanner(private val context: Context) {
         const val WINDOW_MS = 10_000L
         /** 4 cuadros por segundo: 80 cuadros por evento. */
         private const val STEP_MS = 250L
+        /** Clip completo: 3 cuadros por segundo (un clip de 1 min tarda ~1-2 min en leerse). */
+        private const val WHOLE_CLIP_STEP_MS = 333L
+        const val TYPE_CLIP_SCAN = "CLIP_SCAN"
         private const val RETRY_MS = 30_000L
         private const val MAX_WAIT_ROUNDS = 60
         val EVENT_TYPES = setOf("IMPACT", "HARD_BRAKE", "FORWARD_COLLISION", "MANUAL_LOCK")

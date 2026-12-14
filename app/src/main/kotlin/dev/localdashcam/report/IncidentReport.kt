@@ -2,6 +2,7 @@ package dev.localdashcam.report
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -16,6 +17,7 @@ import dev.localdashcam.data.AppDatabase
 import dev.localdashcam.data.EventEntity
 import dev.localdashcam.data.PlateReadEntity
 import dev.localdashcam.data.SegmentEntity
+import dev.localdashcam.plates.PlateScanner
 import dev.localdashcam.ui.common.Format
 import dev.localdashcam.ui.common.Labels
 import dev.localdashcam.ui.trips.TripFormat
@@ -37,6 +39,11 @@ data class ReportData(
     val nearbyEvents: List<EventEntity>,
     /** Hora → cuadro del video. */
     val frames: List<Pair<Long, Bitmap>>,
+    /** Intervalo cubierto por el gráfico de velocidad. */
+    val from: Long,
+    val to: Long,
+    /** Informe de un clip completo (lectura de patentes de todo el video), no de un instante. */
+    val wholeClip: Boolean = false,
 )
 
 /**
@@ -50,6 +57,7 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
     /** Reúne los datos (lento: lee video y calcula huellas). Llamar fuera del hilo principal. */
     suspend fun collect(eventId: Long, onProgress: (String) -> Unit = {}): ReportData {
         val event = db.events().get(eventId) ?: error("El evento ya no existe")
+        if (event.type == PlateScanner.TYPE_CLIP_SCAN) return collectClip(event, onProgress)
         val t = event.timestamp
         val clips = db.segments().overlapping(t - WINDOW_MS, t + WINDOW_MS).filter { File(it.filePath).exists() }
 
@@ -75,8 +83,45 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
             route = route,
             plates = db.plates().forEvent(eventId),
             nearbyEvents = db.events().between(t - WINDOW_MS, t + WINDOW_MS)
-                .filter { it.id != eventId && !it.type.startsWith("THERMAL") },
+                .filter { it.id != eventId && !it.type.startsWith("THERMAL") && it.type !in SCAN_TYPES },
             frames = frames,
+            from = t - WINDOW_MS,
+            to = t + WINDOW_MS,
+        )
+    }
+
+    /** Informe de todo un clip: velocidad y recorrido completos, inicio/mitad/final y sus patentes. */
+    private suspend fun collectClip(event: EventEntity, onProgress: (String) -> Unit): ReportData {
+        val clip = event.segmentId?.let { db.segments().get(it) } ?: error("El clip ya no existe")
+        val from = clip.startedAt
+        val to = clip.endedAt ?: error("El clip todavía se está grabando")
+        val clips = listOf(clip).filter { File(it.filePath).exists() }
+
+        onProgress("Leyendo velocidades…")
+        val points = db.locations().forSegment(clip.id)
+        val speeds = points.mapNotNull { p -> p.speedKmh?.let { p.timestamp to it } }
+        val route = points.map { Triple(it.timestamp, it.latitude, it.longitude) }
+            .ifEmpty { db.trips().pointsBetween(from, to).map { Triple(it.timestamp, it.latitude, it.longitude) } }
+
+        onProgress("Extrayendo imágenes del video…")
+        val frames = listOf(from + 1_000, (from + to) / 2, to - 1_000).mapNotNull { at -> frameAt(clips, at)?.let { at to it } }
+
+        onProgress("Calculando la huella SHA-256 del clip…")
+        val hashes = clips.associate { it.id to sha256(File(it.filePath)) }
+
+        return ReportData(
+            event = event,
+            clips = clips,
+            hashes = hashes,
+            speeds = speeds,
+            route = route,
+            plates = db.plates().forEvent(event.id).sortedBy { it.timestamp },
+            nearbyEvents = db.events().between(from, to)
+                .filter { it.id != event.id && !it.type.startsWith("THERMAL") && it.type !in SCAN_TYPES },
+            frames = frames,
+            from = from,
+            to = to,
+            wholeClip = true,
         )
     }
 
@@ -100,13 +145,21 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
         val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 1).create())
         draw(page.canvas, data)
         doc.finishPage(page)
+        var pageNo = 2
+        if (data.wholeClip && data.plates.isNotEmpty()) {
+            for ((i, chunk) in data.plates.chunked(PLATES_PER_PAGE).withIndex()) {
+                val pp = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo++).create())
+                drawPlateTable(pp.canvas, chunk, first = i == 0)
+                doc.finishPage(pp)
+            }
+        }
         if (data.clips.isNotEmpty()) {
-            val page2 = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 2).create())
+            val page2 = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNo).create())
             drawClips(page2.canvas, data)
             doc.finishPage(page2)
         }
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(data.event.timestamp))
-        val file = File(outputDir(), "Informe_${stamp}.pdf")
+        val file = File(outputDir(), "${if (data.wholeClip) "Informe_clip" else "Informe"}_${stamp}.pdf")
         file.outputStream().use { doc.writeTo(it) }
         doc.close()
         return file
@@ -123,7 +176,7 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
     private fun draw(c: Canvas, d: ReportData) {
         val e = d.event
         var y = MARGIN + 18f
-        c.drawText("Informe de incidente", MARGIN, y, title)
+        c.drawText(if (d.wholeClip) "Informe del clip" else "Informe de incidente", MARGIN, y, title)
         y += 14f
         c.drawText(
             "Dashcam Local · generado el ${Format.dateTime(System.currentTimeMillis())} en el celular",
@@ -131,9 +184,9 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
         )
         y += 22f
 
-        c.drawText("Evento", MARGIN, y, h2)
+        c.drawText(if (d.wholeClip) "Clip" else "Evento", MARGIN, y, h2)
         y += 14f
-        val rows = buildList {
+        val rows = if (d.wholeClip) clipRows(d) else buildList {
             add("Tipo" to Labels.eventType(e.type))
             add("Fecha y hora" to longDate(e.timestamp))
             add("Velocidad" to TelemetryFormat.speed(e.speedKmh))
@@ -157,7 +210,10 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
         y += 8f
 
         // Tres cuadros del video.
-        c.drawText("Imágenes del video (2 s antes, momento del evento, 2 s después)", MARGIN, y, h2)
+        c.drawText(
+            if (d.wholeClip) "Imágenes del video (inicio, mitad y final)" else "Imágenes del video (2 s antes, momento del evento, 2 s después)",
+            MARGIN, y, h2,
+        )
         y += 8f
         val gap = 6f
         val fw = (CONTENT_W - 2 * gap) / 3
@@ -177,23 +233,31 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
         y += 10f
 
         // Velocidad ±30 s.
-        c.drawText("Velocidad (30 s antes y después)", MARGIN, y, h2)
+        c.drawText(if (d.wholeClip) "Velocidad durante el clip" else "Velocidad (30 s antes y después)", MARGIN, y, h2)
         y += 6f
         val chart = RectF(MARGIN + 28f, y, PAGE_W - MARGIN, y + 110f)
-        drawSpeedChart(c, chart, d.speeds, e.timestamp)
+        drawSpeedChart(c, chart, d.speeds, d.from, d.to, marker = if (d.wholeClip) null else e.timestamp)
         y = chart.bottom + 26f
 
         // Recorrido ±2 min y patentes, lado a lado.
         val half = (CONTENT_W - 12f) / 2
-        c.drawText("Recorrido (2 min antes y después)", MARGIN, y, h2)
+        c.drawText(if (d.wholeClip) "Recorrido del clip" else "Recorrido (2 min antes y después)", MARGIN, y, h2)
         c.drawText("Patentes leídas en el video", MARGIN + half + 12f, y, h2)
         y += 6f
         val routeBox = RectF(MARGIN, y, MARGIN + half, minOf(y + 150f, PAGE_H - MARGIN - 20f))
-        drawRoute(c, routeBox, d.route, e)
+        drawRoute(c, routeBox, d.route, if (d.wholeClip) null else e)
         var py = y + 14f
         val px = MARGIN + half + 12f
         if (d.plates.isEmpty()) {
             c.drawText("Ninguna (o todavía se están procesando).", px, py, body)
+        } else if (d.wholeClip) {
+            c.drawText("${d.plates.size} patente(s): ver la lista con fotos en la página 2.", px, py, body)
+            py += 16f
+            for (p in d.plates.take(6)) {
+                c.drawText(p.text, px, py, text(12f, bold = true, mono = true))
+                c.drawText(Format.time(p.timestamp), px + 90f, py, small)
+                py += 16f
+            }
         } else {
             for (p in d.plates.take(8)) {
                 c.drawText(p.text, px, py, text(12f, bold = true, mono = true))
@@ -208,6 +272,55 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
 
         c.drawText(
             "Las huellas SHA-256 de los clips (página 2) permiten comprobar que el video no se modificó.",
+            MARGIN, PAGE_H - MARGIN, small,
+        )
+    }
+
+    private fun clipRows(d: ReportData): List<Pair<String, String>> = buildList {
+        add("Fecha y hora" to "${longDate(d.from)} – ${Format.time(d.to)}")
+        add("Duración" to Format.duration(d.to - d.from))
+        d.speeds.maxOfOrNull { it.second }?.let { add("Velocidad máxima" to TelemetryFormat.speed(it)) }
+        val start = d.route.firstOrNull()
+        val end = d.route.lastOrNull()
+        if (start != null && end != null) {
+            add("Inicio" to (TelemetryFormat.coordinates(start.second, start.third) ?: ""))
+            add("Mapa (inicio)" to TripFormat.mapsLink(start.second, start.third))
+            add("Final" to (TelemetryFormat.coordinates(end.second, end.third) ?: ""))
+            add("Mapa (final)" to TripFormat.mapsLink(end.second, end.third))
+        } else {
+            add("Ubicación" to "sin GPS en este clip")
+        }
+        add("Patentes leídas" to "${d.plates.size}")
+        if (d.nearbyEvents.isNotEmpty()) {
+            add("Eventos en el clip" to d.nearbyEvents.joinToString { "${Format.time(it.timestamp)} ${Labels.eventType(it.type)}" })
+        }
+    }
+
+    /** Lista de patentes del clip con su recorte, hora y cuántos cuadros coincidieron. */
+    private fun drawPlateTable(c: Canvas, plates: List<PlateReadEntity>, first: Boolean) {
+        var y = MARGIN + 18f
+        c.drawText(if (first) "Patentes leídas en el clip" else "Patentes leídas (continuación)", MARGIN, y, h2)
+        y += 8f
+        val rowH = 44f
+        val plateFont = text(14f, bold = true, mono = true)
+        for (p in plates) {
+            val crop = p.cropPath?.let { BitmapFactory.decodeFile(it) }
+            if (crop != null) {
+                val h = rowH - 8f
+                val w = (h * crop.width / crop.height).coerceAtMost(150f)
+                c.drawBitmap(crop, null, RectF(MARGIN, y + 4f, MARGIN + w, y + 4f + h), Paint(Paint.FILTER_BITMAP_FLAG))
+                crop.recycle()
+            }
+            c.drawText(p.text, MARGIN + 160f, y + 22f, plateFont)
+            c.drawText(
+                "${Format.time(p.timestamp)} · ${p.votes} cuadros · ${(p.confidence * 100).toInt()}%",
+                MARGIN + 160f, y + 35f, small,
+            )
+            y += rowH
+            c.drawLine(MARGIN, y, PAGE_W - MARGIN, y, Paint().apply { color = LIGHT_GRAY; strokeWidth = 0.5f })
+        }
+        c.drawText(
+            "La lectura automática puede equivocarse: verifica cada patente en el video a esa hora.",
             MARGIN, PAGE_H - MARGIN, small,
         )
     }
@@ -242,7 +355,7 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
         }
     }
 
-    private fun drawSpeedChart(c: Canvas, r: RectF, speeds: List<Pair<Long, Float>>, t0: Long) {
+    private fun drawSpeedChart(c: Canvas, r: RectF, speeds: List<Pair<Long, Float>>, from: Long, to: Long, marker: Long?) {
         val grid = Paint().apply { color = LIGHT_GRAY; strokeWidth = 0.5f }
         val maxV = maxOf(20f, (speeds.maxOfOrNull { it.second } ?: 0f) * 1.15f)
         val step = if (maxV > 80) 40 else 20
@@ -253,14 +366,22 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
             c.drawText("$v", r.left - 22f, y + 3f, small)
             v += step
         }
-        fun x(t: Long) = r.left + ((t - t0 + WINDOW_MS).toFloat() / (2 * WINDOW_MS)) * r.width()
-        for (s in listOf(-30, -15, 0, 15, 30)) {
-            val xx = x(t0 + s * 1000L)
-            c.drawText(if (s == 0) "evento" else "${if (s > 0) "+" else ""}$s s", xx - 10f, r.bottom + 11f, small)
+        val span = (to - from).coerceAtLeast(1)
+        fun x(t: Long) = r.left + ((t - from).toFloat() / span) * r.width()
+        if (marker != null) {
+            for (s in listOf(-30, -15, 0, 15, 30)) {
+                val xx = x(marker + s * 1000L)
+                c.drawText(if (s == 0) "evento" else "${if (s > 0) "+" else ""}$s s", xx - 10f, r.bottom + 11f, small)
+            }
+            // Momento del evento.
+            c.drawLine(x(marker), r.top, x(marker), r.bottom, Paint().apply { color = EVENT_RED; strokeWidth = 1f })
+        } else {
+            for (k in 0..4) {
+                val t = from + span * k / 4
+                c.drawText(Format.time(t), x(t) - 16f, r.bottom + 11f, small)
+            }
         }
         c.drawText("km/h", r.left - 26f, r.top - 3f, small)
-        // Momento del evento.
-        c.drawLine(x(t0), r.top, x(t0), r.bottom, Paint().apply { color = EVENT_RED; strokeWidth = 1f })
         if (speeds.size < 2) {
             c.drawText("Sin datos de velocidad (sin GPS).", r.left + 8f, r.centerY(), body)
             return
@@ -277,10 +398,10 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
         })
     }
 
-    private fun drawRoute(c: Canvas, r: RectF, route: List<Triple<Long, Double, Double>>, e: EventEntity) {
+    private fun drawRoute(c: Canvas, r: RectF, route: List<Triple<Long, Double, Double>>, e: EventEntity?) {
         c.drawRect(r, Paint().apply { color = LIGHT_GRAY; style = Paint.Style.STROKE; strokeWidth = 0.5f })
-        val lats = route.map { it.second } + listOfNotNull(e.latitude)
-        val lons = route.map { it.third } + listOfNotNull(e.longitude)
+        val lats = route.map { it.second } + listOfNotNull(e?.latitude)
+        val lons = route.map { it.third } + listOfNotNull(e?.longitude)
         if (lats.isEmpty()) {
             c.drawText("Sin GPS.", r.left + 8f, r.top + 16f, body)
             return
@@ -295,13 +416,20 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
             if (b.first - a.first > 60_000) continue
             c.drawLine(r.left + proj.x(a.third), r.top + proj.y(a.second), r.left + proj.x(b.third), r.top + proj.y(b.second), line)
         }
-        if (e.latitude != null && e.longitude != null) {
+        if (e?.latitude != null && e.longitude != null) {
             val cx = r.left + proj.x(e.longitude)
             val cy = r.top + proj.y(e.latitude)
             c.drawCircle(cx, cy, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
             c.drawCircle(cx, cy, 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = EVENT_RED })
+            c.drawText("Norte arriba · punto rojo = evento", r.left + 4f, r.bottom - 4f, small)
+        } else if (route.isNotEmpty()) {
+            // Clip completo: verde = inicio, rojo = final.
+            val a = route.first()
+            val b = route.last()
+            c.drawCircle(r.left + proj.x(a.third), r.top + proj.y(a.second), 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = START_GREEN })
+            c.drawCircle(r.left + proj.x(b.third), r.top + proj.y(b.second), 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = EVENT_RED })
+            c.drawText("Norte arriba · verde = inicio, rojo = final", r.left + 4f, r.bottom - 4f, small)
         }
-        c.drawText("Norte arriba · punto rojo = evento", r.left + 4f, r.bottom - 4f, small)
     }
 
     private fun text(size: Float, bold: Boolean = false, mono: Boolean = false, color: Int = Color.BLACK) =
@@ -321,6 +449,9 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
         private const val CONTENT_W = PAGE_W - 2 * MARGIN
         private const val WINDOW_MS = 30_000L
         private const val ROUTE_MS = 120_000L
+        private const val PLATES_PER_PAGE = 16
+        private val SCAN_TYPES = setOf("PLATE_SCAN", PlateScanner.TYPE_CLIP_SCAN)
+        private val START_GREEN = Color.rgb(56, 142, 60)
         private val GRAY = Color.rgb(110, 110, 110)
         private val LIGHT_GRAY = Color.rgb(200, 200, 200)
         private val SERIES = Color.rgb(25, 118, 210)
