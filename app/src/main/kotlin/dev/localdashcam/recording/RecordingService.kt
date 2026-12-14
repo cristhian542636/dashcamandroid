@@ -12,6 +12,7 @@ import androidx.lifecycle.lifecycleScope
 import dev.localdashcam.ai.DetectionRunner
 import dev.localdashcam.alert.AlertPlayer
 import dev.localdashcam.app
+import dev.localdashcam.trips.TripRecorder
 import dev.localdashcam.core.detection.CollisionAlert
 import dev.localdashcam.core.detection.TrackAssessment
 import dev.localdashcam.core.thermal.ThermalDecision
@@ -74,6 +75,9 @@ class RecordingService : LifecycleService() {
     private lateinit var thermalMonitor: ThermalMonitor
     private lateinit var detection: DetectionRunner
     private lateinit var alertPlayer: AlertPlayer
+    private lateinit var trips: TripRecorder
+    /** El viaje se actualiza siempre en el mismo hilo (no es seguro entre hilos). */
+    private val tripDispatcher = Dispatchers.IO.limitedParallelism(1)
     private var horizontalFovDeg = CameraPipeline.DEFAULT_HFOV_DEG
     private val governor = ThermalGovernor(Settings().videoProfile)
 
@@ -96,6 +100,7 @@ class RecordingService : LifecycleService() {
         locationTracker = LocationTracker(this)
         thermalMonitor = ThermalMonitor(this)
         alertPlayer = AlertPlayer(this)
+        trips = TripRecorder(db)
         detection = DetectionRunner(
             context = this,
             state = hub.ai,
@@ -178,6 +183,8 @@ class RecordingService : LifecycleService() {
             app.settings.setWasRecording(true)
             markInterruptedSegments()
             pruneThermalLog()
+            runCatching { withContext(tripDispatcher) { trips.start() } }
+                .onFailure { Log.e(TAG, "No se pudo abrir el viaje", it) }
             reconfigurePending = true
             loop.start()
             locationTracker.start()
@@ -198,6 +205,7 @@ class RecordingService : LifecycleService() {
 
     private fun finishService(reason: String?) {
         tickerJob?.cancel()
+        lifecycleScope.launch(tripDispatcher) { runCatching { trips.stop() } }
         detection.enabled = false
         locationTracker.stop()
         impactMonitor.stop()
@@ -386,6 +394,9 @@ class RecordingService : LifecycleService() {
         val speed = LocationTracker.speedKmh(location)
         hub.update { it.copy(speedKmh = speed, gpsFix = true) }
         speed?.let(impactMonitor::onSpeed)
+        if (loop.isRunning) {
+            lifecycleScope.launch(tripDispatcher) { runCatching { trips.onLocation(location) } }
+        }
         val segmentId = loop.currentId ?: return
         val point = LocationPointEntity(
             segmentId = segmentId,
@@ -589,6 +600,7 @@ class RecordingService : LifecycleService() {
         if (fresh == null) hub.update { it.copy(gpsFix = false, speedKmh = null) }
         overlay.text.set(TelemetryFormat.overlayLine(System.currentTimeMillis(), speed))
         if (n % 30 == 0) logThermalSample()
+        if (n % 60 == 30 && loop.isRunning) lifecycleScope.launch(tripDispatcher) { runCatching { trips.save() } }
 
         if (n % 5 == 0 && loop.isRunning) {
             val s = hub.state.value

@@ -88,3 +88,61 @@ data class ThermalLogEntity(
     val profile: String?,
     val recording: Boolean,
 )
+
+/**
+ * Fase 3: un viaje = un periodo de grabación continuo (pausas cortas lo continúan).
+ * No depende de los clips: sobrevive cuando el bucle los borra.
+ */
+@Entity(tableName = "trips", indices = [Index("startedAt")])
+data class TripEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val startedAt: Long,
+    /** Se actualiza mientras se graba: siempre es la última hora conocida del viaje. */
+    val endedAt: Long,
+    val distanceM: Double = 0.0,
+    val maxSpeedKmh: Float = 0f,
+    val movingMs: Long = 0,
+) {
+    val averageKmh: Double get() = if (movingMs <= 0) 0.0 else distanceM / (movingMs / 1000.0) * 3.6
+}
+
+/** Ruta resumida del viaje: un punto cada ~5 s o 50 m. */
+@Entity(
+    tableName = "trip_points",
+    foreignKeys = [ForeignKey(
+        entity = TripEntity::class, parentColumns = ["id"], childColumns = ["tripId"],
+        onDelete = ForeignKey.CASCADE,
+    )],
+    indices = [Index("tripId"), Index("timestamp")],
+)
+data class TripPointEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val tripId: Long,
+    val timestamp: Long,
+    val latitude: Double,
+    val longitude: Double,
+    val speedKmh: Float?,
+)
+
+/** Fase 3: patente leída en los clips alrededor de un evento. */
+@Entity(
+    tableName = "plate_reads",
+    foreignKeys = [ForeignKey(
+        entity = EventEntity::class, parentColumns = ["id"], childColumns = ["eventId"],
+        onDelete = ForeignKey.CASCADE,
+    )],
+    indices = [Index("eventId")],
+)
+data class PlateReadEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val eventId: Long,
+    val text: String,
+    /** 0..1, combinada entre los cuadros que coincidieron. */
+    val confidence: Float,
+    /** Cuántos cuadros leyeron este mismo texto. */
+    val votes: Int,
+    /** Hora (reloj de pared) del mejor cuadro. */
+    val timestamp: Long,
+    /** Recorte JPG de la placa en la carpeta privada de la app. */
+    val cropPath: String?,
+)

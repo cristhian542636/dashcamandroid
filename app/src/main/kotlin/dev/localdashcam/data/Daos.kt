@@ -45,6 +45,48 @@ interface EventDao {
     @Query("SELECT * FROM events ORDER BY timestamp DESC") fun observeAll(): Flow<List<EventEntity>>
     @Query("SELECT * FROM events WHERE segmentId = :segmentId ORDER BY timestamp")
     suspend fun forSegment(segmentId: Long): List<EventEntity>
+    @Query("SELECT * FROM events WHERE id = :id") suspend fun get(id: Long): EventEntity?
+    /** Eventos de conducción (sin los térmicos) en un rango de tiempo: los de un viaje. */
+    @Query("SELECT * FROM events WHERE timestamp BETWEEN :from AND :to AND type NOT LIKE 'THERMAL%' ORDER BY timestamp")
+    fun observeBetween(from: Long, to: Long): Flow<List<EventEntity>>
+}
+
+/** Un viaje con su cantidad de eventos, para la lista. */
+data class TripSummary(
+    @androidx.room.Embedded val trip: TripEntity,
+    val eventCount: Int,
+)
+
+@Dao
+interface TripDao {
+    @Insert suspend fun insert(trip: TripEntity): Long
+    @Update suspend fun update(trip: TripEntity)
+    @Query("SELECT * FROM trips WHERE id = :id") suspend fun get(id: Long): TripEntity?
+    @Query("SELECT * FROM trips WHERE id = :id") fun observe(id: Long): Flow<TripEntity?>
+    @Query("SELECT * FROM trips ORDER BY startedAt DESC LIMIT 1") suspend fun latest(): TripEntity?
+    @Query(
+        """SELECT trips.*, (SELECT COUNT(*) FROM events e WHERE e.timestamp BETWEEN trips.startedAt AND trips.endedAt
+           AND e.type NOT LIKE 'THERMAL%') AS eventCount FROM trips ORDER BY startedAt DESC""",
+    )
+    fun observeSummaries(): Flow<List<TripSummary>>
+    @Insert suspend fun insertPoint(point: TripPointEntity)
+    @Query("SELECT * FROM trip_points WHERE tripId = :tripId ORDER BY timestamp")
+    suspend fun points(tripId: Long): List<TripPointEntity>
+    @Query("SELECT * FROM trip_points WHERE timestamp BETWEEN :from AND :to ORDER BY timestamp")
+    suspend fun pointsBetween(from: Long, to: Long): List<TripPointEntity>
+    @Query("DELETE FROM trips WHERE id = :id") suspend fun delete(id: Long)
+    /** Viajes sin movimiento (se abrió la app y no se manejó): no aportan nada a la lista. */
+    @Query("DELETE FROM trips WHERE distanceM < 50 AND endedAt < :before") suspend fun deleteEmpty(before: Long)
+}
+
+@Dao
+interface PlateDao {
+    @Insert suspend fun insert(read: PlateReadEntity): Long
+    @Query("SELECT * FROM plate_reads WHERE eventId = :eventId ORDER BY votes DESC, confidence DESC")
+    suspend fun forEvent(eventId: Long): List<PlateReadEntity>
+    @Query("SELECT * FROM plate_reads WHERE eventId IN (:eventIds) ORDER BY votes DESC, confidence DESC")
+    fun observeForEvents(eventIds: List<Long>): Flow<List<PlateReadEntity>>
+    @Query("DELETE FROM plate_reads WHERE eventId = :eventId") suspend fun deleteForEvent(eventId: Long)
 }
 
 @Dao
