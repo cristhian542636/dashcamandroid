@@ -18,6 +18,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -54,7 +55,7 @@ class PlateScanner(private val context: Context) {
 
     /** Agrega un evento a la cola (no hace nada si ya estaba). */
     fun enqueue(eventId: Long) {
-        _state.value = _state.value.copy(pending = _state.value.pending + eventId)
+        _state.update { it.copy(pending = it.pending + eventId) }
         savePending()
         start()
     }
@@ -74,7 +75,7 @@ class PlateScanner(private val context: Context) {
             for (id in pending.sorted()) {
                 when (scanEvent(id)) {
                     Outcome.DONE, Outcome.GONE -> {
-                        _state.value = _state.value.copy(pending = _state.value.pending - id, eventId = null, progress = 0f)
+                        _state.update { it.copy(pending = it.pending - id, eventId = null, progress = 0f) }
                         savePending()
                         progressed = true
                     }
@@ -101,13 +102,13 @@ class PlateScanner(private val context: Context) {
         // El clip que se está grabando todavía no se puede abrir: hay que esperar a que se cierre.
         if (segments.any { it.status == SegmentStatus.RECORDING }) return Outcome.NOT_READY
 
-        _state.value = _state.value.copy(eventId = eventId, progress = 0f, lastError = null)
+        _state.update { it.copy(eventId = eventId, progress = 0f, lastError = null) }
         val voter = PlateVoter()
         val reader = try {
             PlateReader(context)
         } catch (t: Throwable) {
             Log.e(TAG, "Lector de patentes no disponible", t)
-            _state.value = _state.value.copy(lastError = "No se pudo cargar el lector: ${t.message}")
+            _state.update { it.copy(lastError = "No se pudo cargar el lector: ${t.message}") }
             return Outcome.GONE
         }
         try {
@@ -132,7 +133,7 @@ class PlateScanner(private val context: Context) {
                     } finally {
                         frame.recycle()
                     }
-                    _state.value = _state.value.copy(progress = (i + 1f) / (steps + 1))
+                    _state.update { it.copy(progress = (i + 1f) / (steps + 1)) }
                 }
             } finally {
                 retrievers.values.forEach { runCatching { it.release() } }
@@ -171,6 +172,7 @@ class PlateScanner(private val context: Context) {
     private fun loadPending(): Set<Long> =
         runCatching { pendingFile.readLines().mapNotNull { it.trim().toLongOrNull() }.toSet() }.getOrDefault(emptySet())
 
+    @Synchronized
     private fun savePending() {
         runCatching { pendingFile.writeText(_state.value.pending.joinToString("\n")) }
     }
