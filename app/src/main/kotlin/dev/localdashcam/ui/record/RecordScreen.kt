@@ -67,6 +67,7 @@ import dev.localdashcam.ui.theme.LockAmber
 import dev.localdashcam.ui.theme.RecordRed
 import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private const val BANNER_MS = 6_000L
 private const val REDIM_AFTER_MS = 15_000L
@@ -187,7 +188,7 @@ private fun AiLayer(debug: Boolean, aiEnabled: Boolean) {
 
         if (aiEnabled) {
             val (text, color) = when (ai.phase) {
-                AiPhase.RUNNING -> "IA ${ai.backend ?: ""} ${String.format(Locale.getDefault(), "%.0f", ai.fps)} fps" to Color.White
+                AiPhase.RUNNING -> "IA ${ai.backend ?: ""} ${ai.fps.roundToInt()} fps" to Color.White
                 AiPhase.LOADING -> "IA cargando…" to Color.White
                 AiPhase.PAUSED_THERMAL -> "IA en pausa (calor)" to LockAmber
                 AiPhase.UNAVAILABLE -> "IA no disponible" to RecordRed
@@ -244,7 +245,7 @@ private fun StatusBar(state: RecorderState, now: Long, modifier: Modifier) {
         state.batteryTempC?.let {
             val hot = state.thermalStatus >= ThermalStatus.SEVERE
             Text(
-                String.format(java.util.Locale.getDefault(), "%.0f °C", it) + if (state.thermalStatus > ThermalStatus.NONE) " (${state.thermalStatus.name})" else "",
+                celsius(it) + if (state.thermalStatus > ThermalStatus.NONE) " (${state.thermalStatus.name})" else "",
                 color = if (hot) RecordRed else Color.White,
             )
         }
@@ -338,3 +339,5 @@ private fun WindowBrightness(level: Float?) {
         }
     }
 }
+
+private fun celsius(v: Float) = String.format(Locale.getDefault(), "%.0f °C", v)

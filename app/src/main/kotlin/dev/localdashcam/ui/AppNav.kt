@@ -10,6 +10,7 @@ import dev.localdashcam.ui.gallery.GalleryScreen
 import dev.localdashcam.ui.gallery.PlayerScreen
 import dev.localdashcam.ui.onboarding.OnboardingScreen
 import dev.localdashcam.ui.record.RecordScreen
+import dev.localdashcam.ui.performance.PerformanceScreen
 import dev.localdashcam.ui.settings.SettingsScreen
 
 object Routes {
@@ -18,6 +19,7 @@ object Routes {
     const val GALLERY = "gallery"
     const val PLAYER = "player/{id}"
     const val SETTINGS = "settings"
+    const val PERFORMANCE = "performance"
     fun player(id: Long) = "player/$id"
 }
 
@@ -59,8 +61,11 @@ fun AppNav(
             SettingsScreen(
                 onBack = { nav.popBackStack() },
                 onPermissions = { nav.navigate(Routes.ONBOARDING) },
-                onPerformance = {},
+                onPerformance = { nav.navigate(Routes.PERFORMANCE) },
             )
+        }
+        composable(Routes.PERFORMANCE) {
+            PerformanceScreen(onBack = { nav.popBackStack() })
         }
     }
 }
