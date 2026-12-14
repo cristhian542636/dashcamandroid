@@ -9,6 +9,7 @@ import dev.localdashcam.core.events.StopAndGoConfig
 import dev.localdashcam.core.lane.LaneDepartureConfig
 import dev.localdashcam.core.lane.LaneEstimate
 import dev.localdashcam.core.lane.LaneSide
+import dev.localdashcam.core.speedlimit.SpeedLimitConfig
 
 /** Un objeto seguido en el último cuadro analizado (para el modo de depuración). */
 data class AiObject(
@@ -30,12 +31,23 @@ data class DrivingAlertsConfig(
     val laneEnabled: Boolean = true,
     val lane: LaneDepartureConfig = LaneDepartureConfig(),
     val stopAndGo: StopAndGoConfig = StopAndGoConfig(),
+    val speedLimitEnabled: Boolean = true,
+    val speedLimit: SpeedLimitConfig = SpeedLimitConfig(),
+)
+
+/** Un anillo rojo encontrado en el último cuadro con búsqueda de señales (modo depuración). */
+data class AiSign(
+    /** Normalizada 0..1 sobre el cuadro derecho. */
+    val box: Box,
+    val kmh: Int?,
+    val probability: Float,
 )
 
 /** Avisos de la Fase 3 (además del de colisión). */
 sealed interface DrivingAlert {
     data class Lane(val side: LaneSide) : DrivingAlert
     data class Go(val kind: StopAndGoAlert) : DrivingAlert
+    data class Overspeed(val limitKmh: Int, val speedKmh: Double) : DrivingAlert
 }
 
 enum class AiPhase { OFF, LOADING, RUNNING, PAUSED_THERMAL, UNAVAILABLE }
@@ -61,4 +73,9 @@ data class AiState(
     /** Líneas de carril detectadas en el último cuadro (modo depuración). */
     val laneEstimate: LaneEstimate? = null,
     val lastAlertAtMs: Long? = null,
+    /** Límite vigente según la última señal leída (null = desconocido). */
+    val speedLimitKmh: Int? = null,
+    val signs: List<AiSign> = emptyList(),
+    /** Tiempo medio de la búsqueda de señales, en ms. */
+    val signMs: Float = 0f,
 )

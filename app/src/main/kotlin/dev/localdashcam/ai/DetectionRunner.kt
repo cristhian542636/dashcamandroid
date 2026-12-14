@@ -22,6 +22,11 @@ import dev.localdashcam.core.events.StopAndGoMonitor
 import dev.localdashcam.core.lane.LaneDepartureMonitor
 import dev.localdashcam.core.lane.LaneDetector
 import dev.localdashcam.core.detection.YoloDecoder
+import dev.localdashcam.core.detection.Box
+import dev.localdashcam.core.speedlimit.RgbImage
+import dev.localdashcam.core.speedlimit.RingFinder
+import dev.localdashcam.core.speedlimit.SpeedLimitEvent
+import dev.localdashcam.core.speedlimit.SpeedLimitTracker
 import dev.localdashcam.data.AiBackend
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -63,6 +68,13 @@ class DetectionRunner(
     private val laneDetector = LaneDetector()
     private val laneMonitor = LaneDepartureMonitor()
     private val stopAndGo = StopAndGoMonitor()
+    private val speedLimit = SpeedLimitTracker()
+    private var signClassifier: SpeedSignClassifier? = null
+    private var signUnavailable = false
+    private var signs: List<AiSign> = emptyList()
+    private val crop = FloatArray(RingFinder.SIZE * RingFinder.SIZE)
+    private var sumSign = 0.0
+    private var signFrames = 0
     private var lastRunMs = 0L
     private var lastFrameTs = 0L
     private var windowStartMs = 0L
@@ -95,8 +107,17 @@ class DetectionRunner(
 
         val t0 = System.nanoTime()
         val timestampMs = image.imageInfo.timestamp.takeIf { it > 0 }?.div(1_000_000) ?: now
+        val driving = drivingConfig
+        var signRegion: RgbImage? = null
         val letterbox = try {
             val plane = image.planes[0]
+            // Señales: se copia solo la zona donde suelen estar (derecha y arriba), cuadro por medio.
+            if (driving.speedLimitEnabled && framesAnalyzed % SIGN_EVERY_N_FRAMES == 0L) {
+                signRegion = RgbImage.fromRgba(
+                    plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride,
+                    image.imageInfo.rotationDegrees, SIGN_LEFT, SIGN_TOP, SIGN_RIGHT, SIGN_BOTTOM,
+                )
+            }
             preprocessor.process(
                 plane.buffer, image.width, image.height, plane.rowStride,
                 image.imageInfo.rotationDegrees, plane.pixelStride,
@@ -127,7 +148,6 @@ class DetectionRunner(
         val result = estimator.evaluate(tracks, speed, timestampMs)
 
         // Fase 3: carril, color de semáforos y avisos estando detenido, sobre la misma imagen.
-        val driving = drivingConfig
         val frame = PlanarFrame(preprocessor.output, preprocessor.modelWidth, preprocessor.modelHeight, letterbox)
         val lightColors = HashMap<Int, LightColor>()
         for (t in tracks) {
@@ -141,6 +161,19 @@ class DetectionRunner(
         stopAndGo.config = driving.stopAndGo
         val go = stopAndGo.update(speed, relevantLight(tracks, lightColors, config), leadVehicle(result.assessments), timestampMs)
         go?.let { onDrivingAlert(DrivingAlert.Go(it)) }
+
+        // Señales de velocidad máxima y exceso.
+        if (driving.speedLimitEnabled) {
+            signRegion?.let { readSigns(it, letterbox.srcWidth, letterbox.srcHeight, timestampMs) }
+            speedLimit.config = driving.speedLimit
+            when (val e = speedLimit.update(speed, timestampMs)) {
+                is SpeedLimitEvent.Overspeed -> onDrivingAlert(DrivingAlert.Overspeed(e.limitKmh, e.speedKmh))
+                else -> Unit
+            }
+        } else if (speedLimit.currentLimit != null || signs.isNotEmpty()) {
+            speedLimit.reset()
+            signs = emptyList()
+        }
         val t3 = System.nanoTime()
 
         result.alert?.let { alert ->
@@ -179,6 +212,8 @@ class DetectionRunner(
                 objects = objects,
                 lane = config,
                 laneEstimate = lane,
+                speedLimitKmh = speedLimit.currentLimit,
+                signs = signs,
                 lastAlertAtMs = if (result.alert != null) System.currentTimeMillis() else s.lastAlertAtMs,
             )
             if (publishStats) {
@@ -187,6 +222,7 @@ class DetectionRunner(
                     preprocessMs = (sumPre / windowFrames).toFloat(),
                     inferenceMs = (sumInf / windowFrames).toFloat(),
                     totalMs = (sumTotal / windowFrames).toFloat(),
+                    signMs = if (signFrames > 0) (sumSign / signFrames).toFloat() else 0f,
                 )
             }
             n
@@ -195,6 +231,46 @@ class DetectionRunner(
             windowStartMs = now
             windowFrames = 0
             sumPre = 0.0; sumInf = 0.0; sumTotal = 0.0
+            sumSign = 0.0; signFrames = 0
+        }
+    }
+
+    /** Busca anillos rojos en la zona copiada, los clasifica y vota el límite vigente. */
+    private fun readSigns(region: RgbImage, frameW: Int, frameH: Int, timestampMs: Long) {
+        val classifier = ensureSignClassifier() ?: return
+        val t0 = System.nanoTime()
+        val found = ArrayList<AiSign>()
+        var best: SignReading? = null
+        for (ring in RingFinder.find(region)) {
+            val reading = runCatching { classifier.classify(RingFinder.cropInterior(region, ring, crop)) }.getOrNull() ?: continue
+            if (reading.kmh != null && (best == null || reading.probability > best.probability)) best = reading
+            // Caja en coordenadas normalizadas del cuadro completo.
+            val ox = (SIGN_LEFT * frameW).toInt()
+            val oy = (SIGN_TOP * frameH).toInt()
+            found += AiSign(
+                Box(
+                    (ox + ring.left).toFloat() / frameW, (oy + ring.top).toFloat() / frameH,
+                    (ox + ring.right).toFloat() / frameW, (oy + ring.bottom).toFloat() / frameH,
+                ),
+                reading.kmh, reading.probability,
+            )
+        }
+        signs = found
+        // Con anillos pero ninguno de velocidad, igual cuenta (limpia votos viejos).
+        speedLimit.observe(best?.kmh, best?.probability ?: 0f, timestampMs)
+        sumSign += (System.nanoTime() - t0) / 1e6
+        signFrames++
+    }
+
+    private fun ensureSignClassifier(): SpeedSignClassifier? {
+        signClassifier?.let { return it }
+        if (signUnavailable) return null
+        return try {
+            SpeedSignClassifier.create(context).also { signClassifier = it }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Clasificador de señales no disponible", t)
+            signUnavailable = true
+            null
         }
     }
 
@@ -257,6 +333,8 @@ class DetectionRunner(
         executor.execute {
             detector?.close()
             detector = null
+            signClassifier?.close()
+            signClassifier = null
             state.update { AiState() }
         }
         executor.shutdown()
@@ -267,5 +345,11 @@ class DetectionRunner(
         const val DEFAULT_MAX_FPS = 12f
         const val THROTTLED_MAX_FPS = 5f
         private const val STALE_GAP_MS = 1_000L
+        private const val SIGN_EVERY_N_FRAMES = 2L
+        // Zona de búsqueda de señales (cuadro derecho): en Perú van a la derecha o arriba.
+        private const val SIGN_LEFT = 0.4f
+        private const val SIGN_TOP = 0.04f
+        private const val SIGN_RIGHT = 1f
+        private const val SIGN_BOTTOM = 0.66f
     }
 }

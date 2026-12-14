@@ -131,7 +131,13 @@ fun RecordScreen(
             },
     ) {
         CameraPreview(Modifier.fillMaxSize())
-        AiLayer(debug = settings.debugOverlay, aiEnabled = settings.aiEnabled && state.recording)
+        AiLayer(
+            debug = settings.debugOverlay,
+            aiEnabled = settings.aiEnabled && state.recording,
+            showLimit = settings.speedLimitEnabled,
+            speedKmh = if (state.gpsFix) state.speedKmh?.toDouble() else null,
+            toleranceKmh = settings.overspeedToleranceKmh,
+        )
 
         StatusBar(state, now, Modifier.align(Alignment.TopStart).fillMaxWidth())
 
@@ -171,7 +177,7 @@ fun RecordScreen(
  * rojo que parpadea cuando salta el aviso de colisión, y una etiqueta con el estado de la IA.
  */
 @Composable
-private fun AiLayer(debug: Boolean, aiEnabled: Boolean) {
+private fun AiLayer(debug: Boolean, aiEnabled: Boolean, showLimit: Boolean, speedKmh: Double?, toleranceKmh: Int) {
     val hub = LocalContext.current.app.recorderHub
     val ai by hub.ai.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
@@ -187,6 +193,14 @@ private fun AiLayer(debug: Boolean, aiEnabled: Boolean) {
             flash = false
         }
         if (flash) Box(Modifier.fillMaxSize().border(12.dp, RecordRed))
+
+        val limit = ai.speedLimitKmh
+        if (aiEnabled && showLimit && limit != null) {
+            SpeedLimitSign(
+                limit, over = speedKmh != null && speedKmh > limit + toleranceKmh,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 76.dp, end = 12.dp),
+            )
+        }
 
         if (aiEnabled) {
             val (text, color) = when (ai.phase) {
@@ -345,3 +359,21 @@ private fun WindowBrightness(level: Float?) {
 }
 
 private fun celsius(v: Float) = String.format(Locale.getDefault(), "%.0f °C", v)
+
+/** Límite vigente como una señal R-30: círculo blanco, anillo rojo; fondo rojo si te pasaste. */
+@Composable
+private fun SpeedLimitSign(kmh: Int, over: Boolean, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(64.dp).clip(CircleShape)
+            .background(if (over) RecordRed else Color.White)
+            .border(7.dp, if (over) Color.White else RecordRed, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            kmh.toString(),
+            color = if (over) Color.White else Color.Black,
+            fontWeight = FontWeight.Bold,
+            fontSize = if (kmh >= 100) 20.sp else 24.sp,
+        )
+    }
+}

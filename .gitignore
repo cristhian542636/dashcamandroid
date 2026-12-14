@@ -11,3 +11,4 @@ captures/
 
 # Exportación del modelo
 build/model-export/
+__pycache__/

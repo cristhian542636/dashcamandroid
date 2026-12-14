@@ -134,6 +134,9 @@ fun PerformanceScreen(onBack: () -> Unit) {
                     Metric("Tiempo por cuadro", "${f1(ai.totalMs)} ms")
                     Metric("  preparar imagen", "${f1(ai.preprocessMs)} ms")
                     Metric("  modelo", "${f1(ai.inferenceMs)} ms")
+                    Metric("Búsqueda de señales", "${f1(ai.signMs)} ms (cuadro por medio)")
+                    Metric("Cuadro analizado", "${ai.frameWidth}x${ai.frameHeight}")
+                    Metric("Límite leído", ai.speedLimitKmh?.let { "$it km/h" } ?: "—")
                     Metric("Objetos ahora", ai.objects.size.toString())
                     Metric("Avisos de colisión (sesión)", ai.alerts.toString())
                 }

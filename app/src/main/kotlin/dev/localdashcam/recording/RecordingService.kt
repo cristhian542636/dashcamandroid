@@ -16,6 +16,7 @@ import dev.localdashcam.core.alert.AlertTone
 import dev.localdashcam.core.events.StopAndGoAlert
 import dev.localdashcam.core.events.StopAndGoConfig
 import dev.localdashcam.core.lane.LaneDepartureConfig
+import dev.localdashcam.core.speedlimit.SpeedLimitConfig
 import dev.localdashcam.core.lane.LaneSide
 import dev.localdashcam.alert.AlertPlayer
 import dev.localdashcam.app
@@ -50,6 +51,7 @@ import dev.localdashcam.sensors.LocationTracker
 import dev.localdashcam.sensors.ThermalMonitor
 import dev.localdashcam.storage.LoopCleaner
 import dev.localdashcam.util.Permissions
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -361,6 +363,8 @@ class RecordingService : LifecycleService() {
                 greenLightEnabled = settings.greenLightEnabled,
                 leadDepartureEnabled = settings.leadDepartureEnabled,
             ),
+            speedLimitEnabled = settings.speedLimitEnabled,
+            speedLimit = SpeedLimitConfig(toleranceKmh = settings.overspeedToleranceKmh),
         )
     }
 
@@ -388,6 +392,13 @@ class RecordingService : LifecycleService() {
                     logEvent(EVENT_LEAD_DEPARTED, null, null)
                     hub.banner("El auto de adelante ya avanzó", BannerKind.INFO)
                 }
+            }
+            is DrivingAlert.Overspeed -> {
+                if (!settings.speedLimitEnabled) return
+                alertPlayer.play(AlertTone.OVERSPEED)
+                val speed = alert.speedKmh.roundToInt()
+                logEvent(EVENT_OVERSPEED, alert.limitKmh.toDouble(), "$speed km/h con límite de ${alert.limitKmh} km/h")
+                hub.banner("Exceso de velocidad: límite ${alert.limitKmh} km/h", BannerKind.WARNING)
             }
         }
     }
