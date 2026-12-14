@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -53,6 +54,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import dev.localdashcam.plates.PlateScanner
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,8 +71,26 @@ fun ReportScreen(eventId: Long, onBack: () -> Unit) {
     var preview by remember { mutableStateOf<Bitmap?>(null) }
     var clips by remember { mutableStateOf(emptyList<SegmentEntity>()) }
 
+    // Informe de todo un video: si sus patentes se están leyendo, esperar a que terminen
+    // (se puede saltar y armarlo con lo que haya).
+    val skipWait = remember { MutableStateFlow(false) }
+    var waiting by remember { mutableStateOf(false) }
+
     LaunchedEffect(eventId) {
         val report = IncidentReport(context, context.app.database)
+        val event = withContext(Dispatchers.IO) { context.app.database.events().get(eventId) }
+        if (event?.type == PlateScanner.TYPE_CLIP_SCAN) {
+            combine(context.app.plateScanner.state, skipWait) { st, skip -> st to skip }.first { (st, skip) ->
+                val busy = eventId in st.pending && !skip
+                waiting = busy
+                if (busy) {
+                    progress = if (st.eventId == eventId) "Leyendo las patentes del video… ${(st.progress * 100).roundToInt()} %"
+                    else "Esperando para leer las patentes…"
+                }
+                !busy
+            }
+            waiting = false
+        }
         runCatching {
             withContext(Dispatchers.IO) {
                 val data = report.collect(eventId) { msg -> progress = msg }
@@ -95,6 +119,9 @@ fun ReportScreen(eventId: Long, onBack: () -> Unit) {
                     else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Text(progress ?: "", modifier = Modifier.padding(top = 12.dp))
+                        if (waiting) {
+                            TextButton(onClick = { skipWait.value = true }) { Text("Armarlo ya, sin esperar las patentes") }
+                        }
                     }
                 }
             }

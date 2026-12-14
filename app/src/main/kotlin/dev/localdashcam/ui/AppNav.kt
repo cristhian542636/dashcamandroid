@@ -1,5 +1,10 @@
 package dev.localdashcam.ui
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -41,7 +46,15 @@ fun AppNav(
     onLock: () -> Unit,
 ) {
     val nav = rememberNavController()
-    NavHost(nav, startDestination = if (hasCamera) Routes.RECORD else Routes.ONBOARDING) {
+    // Transiciones suaves entre pantallas (entrar deslizando un poco, salir con fundido).
+    NavHost(
+        nav,
+        startDestination = if (hasCamera) Routes.RECORD else Routes.ONBOARDING,
+        enterTransition = { fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 12 } },
+        exitTransition = { fadeOut(tween(160)) },
+        popEnterTransition = { fadeIn(tween(220)) },
+        popExitTransition = { fadeOut(tween(160)) + slideOutHorizontally(tween(220)) { it / 12 } },
+    ) {
         composable(Routes.ONBOARDING) {
             OnboardingScreen(onContinue = {
                 if (!nav.popBackStack(Routes.RECORD, inclusive = false)) {

@@ -49,7 +49,7 @@ mientras manejas, con el aire acondicionado encendido.
 
 ## Qué hace (Fase 3: más avisos, viajes, informe, señales y patentes)
 
-**Más avisos al manejar** (cada uno se puede apagar en Ajustes → *Más avisos al manejar*):
+**Más avisos al manejar** (cada uno se puede apagar en Ajustes → *Avisos al manejar*):
 - **Salida de carril** (sobre 60 km/h, ajustable): detecta las líneas pintadas y avisa con dos
   tonos si te vas sobre una sin querer. Un cambio de carril completo no avisa dos veces; 10 s
   entre avisos.
@@ -63,7 +63,7 @@ mientras manejas, con el aire acondicionado encendido.
   (ajustable 0–15) durante 3 s, suena un aviso y queda el evento *Exceso de velocidad*. Vuelve a
   avisar solo después de bajar del límite. El límite se olvida tras 3 km sin ver otra señal.
 
-**Viajes** (botón con el ícono de ruta en la pantalla de grabación):
+**Viajes** (botón *Viajes* en la pantalla de grabación):
 - Cada vez que grabas se arma un viaje con distancia, duración en movimiento, velocidad media y
   máxima. Si paras menos de 5 minutos (un grifo, un semáforo largo), sigue siendo el mismo viaje.
 - El recorrido se dibuja **sin mapa** (la app no tiene Internet), coloreado por velocidad, con los
@@ -91,6 +91,43 @@ mientras manejas, con el aire acondicionado encendido.
   inicio y final, velocidad máxima, imágenes de inicio/mitad/final, gráfico de velocidad,
   recorrido, todas las patentes con foto y la huella SHA-256 del clip. Un clip de 1 minuto tarda
   1 a 2 minutos en leerse.
+
+## Interfaz (0.4.0: más simple y en palabras)
+
+La versión 0.4.0 cambia solo la interfaz; grabación, IA, viajes, informes y patentes funcionan igual.
+
+- **Grabación:** botón rojo grande que late mientras graba, "Grabando · 12:34", velocidad grande
+  con la señal del límite al lado (se pone roja si te pasas) y píldoras con ícono y color en vez
+  de números: *GPS*, *Temperatura normal / Algo caliente / Caliente*, *Guarda ~9 h* y *Asistente
+  activo*. Abajo, botones con nombre: Inicio · Videos · Viajes · ● · Proteger · Oscurecer ·
+  Ajustes. Los avisos salen como tarjetas grandes con ícono, color y vibración.
+- **Hoy (Inicio):** saludo, botón *Empezar a manejar*, tu semana (km, tiempo, excesos, frenadas,
+  golpes), el último viaje con su recorrido y los videos con eventos recientes.
+- **Mis videos:** agrupados por día (Hoy, Ayer, "Lunes 8 de diciembre"), miniaturas grandes con
+  íconos de golpe, frenada, exceso, patentes y *Protegido*, y filtros *Todos · Protegidos · Con
+  eventos · Con patentes*.
+- **Reproductor:** línea de tiempo con un punto de color por evento (tocarlo salta a ese momento),
+  botones grandes *Proteger, Compartir, Leer patentes, Informe PDF, A la Galería, Eliminar*, la
+  lista "Qué pasó en este video" y los datos técnicos plegados en *Detalles técnicos*. *Informe
+  PDF* en un video sin eventos lee las patentes de todo el video y arma su informe.
+- **Mis viajes:** resumen de la semana, el mes o todo, y tarjetas por día con mini recorrido, km,
+  minutos y los íconos de lo que pasó.
+- **Ajustes en palabras:** *Calidad de video Normal / Alta / Máxima*, *Sensibilidad a golpes Baja
+  / Media / Alta*, *¿Cuándo avisar del choque? Antes / Normal / Justo a tiempo*, cada aviso con
+  una línea de explicación y un botón **Escuchar**. Todo lo técnico (resolución, códec, bitrate,
+  umbrales en g, calibración del carril, depuración, rendimiento, CSV) quedó en **Opciones
+  avanzadas**. Si cambias algo allí, el nivel simple dice *Personalizada*.
+
+| Nivel | Equivale a |
+|---|---|
+| Calidad Normal | 1080p, H.264, bitrate automático |
+| Calidad Alta | 1080p, H.265 (si el celular lo soporta), 24 Mbps |
+| Calidad Máxima | 4K, H.265 (si lo soporta), bitrate automático |
+| Golpes Baja / Media / Alta | golpe 3,5 / 2,5 / 1,8 g · frenada 0,8 / 0,6 / 0,45 g |
+| Aviso de choque Antes / Normal / Justo | 2,5 / 2,0 / 1,5 s antes del choque estimado |
+
+- **Bienvenida paso a paso:** un permiso por pantalla, con su ícono y para qué sirve; al
+  concederlo pasa solo al siguiente. Solo la cámara es obligatoria.
 
 ## Privacidad
 
@@ -129,8 +166,9 @@ app/    App Android:
         sensors/    GPS, acelerómetro, estado térmico
         storage/    carpeta de clips, limpieza en bucle, exportar/compartir
         data/       Room (clips, GPS, eventos, temperaturas) y ajustes (DataStore)
-        ui/         pantallas en Compose: grabación, galería, reproductor, ajustes, permisos,
-                    rendimiento
+        ui/         pantallas en Compose: grabación, Hoy, Mis videos, reproductor, viajes,
+                    ajustes, bienvenida, rendimiento; common/ tiene los componentes y textos
+                    amigables (Friendly, EventLook)
 tools/  Exportación reproducible del modelo (export_model.sh, verify_model.py),
         entrenamiento del clasificador de señales (speed_signs/) y descarga de los
         modelos de patentes (plates/fetch_models.sh)
@@ -153,6 +191,7 @@ tools/  Exportación reproducible del modelo (export_model.sh, verify_model.py),
 | ONNX Runtime Android 1.32 | Solo para patentes: corre los modelos ONNX tal como se publican (el detector trae la NMS dentro del grafo y no se convierte bien a LiteRT). CPU, sin red. |
 | `PdfDocument` / `PdfRenderer` (del sistema) | Crear y previsualizar el informe sin librerías externas. |
 | JUnit 5 | Pruebas de la lógica pura. |
+| Robolectric + Roborazzi (solo pruebas) | Dibujar las pantallas en la computadora con datos de ejemplo y guardar capturas, para revisar el diseño sin el celular. No van en el APK. |
 
 ## Compilar
 
@@ -172,6 +211,14 @@ APK de depuración:
 ```
 
 El APK queda en `app/build/outputs/apk/debug/app-debug.apk`.
+
+Capturas de las pantallas con datos de ejemplo (sin celular) y pruebas de los niveles de ajustes:
+
+```bash
+./gradlew :app:testDebugUnitTest
+```
+
+Las capturas quedan en `app/build/outputs/roborazzi/build/screenshots/`.
 
 APK para probar en el auto (no depurable, más rápido para la IA; firmado con la misma clave de
 depuración, así que se instala encima del anterior):
@@ -207,12 +254,16 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 ## Primer uso
 
-Al abrir la app aparece **Configuración inicial**:
+Al abrir la app aparece la **bienvenida paso a paso** (a la izquierda la lista de pasos, a la
+derecha el paso actual):
 
-1. **Cámara** (obligatoria), **Micrófono**, **Ubicación precisa** ("Mientras la app está en
-   uso" + "Ubicación precisa") y **Notificaciones**.
-2. **Sin restricción de batería**: acepta "Permitir" en el diálogo.
-3. Sigue los pasos de Samsung de la sección siguiente.
+1. **Cámara** (obligatoria), **Micrófono**, **Ubicación** ("Mientras la app está en uso" +
+   "Ubicación precisa") y **Notificaciones**. Cada uno se puede saltar con *Ahora no*, salvo la
+   cámara. Si Android ya no muestra el diálogo, *Abrir los ajustes de la app*.
+2. **Que Android no la detenga**: acepta "Permitir" en el diálogo.
+3. **Ajuste de Samsung**: los pasos de la sección siguiente.
+
+Se vuelve a abrir desde Ajustes → *Revisar permisos y batería*.
 
 Luego, en **Ajustes** revisa la resolución, el códec, el espacio máximo y el modo de pantalla.
 
@@ -377,6 +428,24 @@ también una.
 *Búsqueda de señales* (ms), *Cuadro analizado* (debería ser 1280x720), fps de la IA, temperatura
 y %/hora. Compáralo con la Fase 2.
 
+### 0.4.0: interfaz nueva
+
+**24. Primer vistazo (en casa).** Abre la app: con los permisos ya dados va directo a la cámara.
+Toca cada botón de abajo (Inicio, Videos, Viajes, Ajustes) y vuelve. Anota cualquier texto
+cortado, botón difícil de tocar o pantalla que se vea mal en el soporte.
+
+**25. Manejando.** Revisa de un vistazo, sin quitar la vista del camino más de un segundo: ¿se
+leen bien la velocidad, el límite y las píldoras (GPS, temperatura, espacio, asistente)? Cuando
+salga un aviso, ¿la tarjeta y la vibración se notan?
+
+**26. Mis videos y reproductor.** Prueba los filtros *Con eventos* y *Con patentes*. En un video
+con evento, toca el punto de color de la línea de tiempo: debe saltar a ese momento. Prueba
+*Informe PDF* en un video **sin** eventos: debe leer las patentes y abrir el informe.
+
+**27. Ajustes simples.** Toca *Escuchar* en cada aviso (con el auto conectado por Bluetooth). Cambia
+*Calidad de video* a *Alta* y graba un clip: en Opciones avanzadas debe verse 1080p, H.265, 24
+Mbps. Vuelve a *Normal* después.
+
 ### Registros técnicos (opcional)
 
 Con el cable conectado:
@@ -396,6 +465,7 @@ adb logcat -s RecordingService SegmentLoop CameraPipeline LoopCleaner OverlayRen
 - Fase 3: señales vistas vs. leídas (y lecturas equivocadas), avisos de carril falsos, si los
   avisos de semáforo/auto de adelante sirven o molestan, patentes leídas bien/mal/no leídas, y
   si el viaje y el informe se ven bien.
+- 0.4.0: qué pantalla o texto sigue pareciendo técnico o confuso, y qué te gustaría ver en Hoy.
 
 ## Limitaciones conocidas
 
