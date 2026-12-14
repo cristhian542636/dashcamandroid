@@ -445,7 +445,7 @@ class RecordingService : LifecycleService() {
         Log.i(TAG, "Aviso de colisión: $details")
         val segmentId = loop.currentId
         val location = locationTracker.fresh()
-        withContext(Dispatchers.IO) {
+        val eventId = withContext(Dispatchers.IO) {
             if (segmentId != null) db.segments().lock(listOf(segmentId), LockReason.COLLISION_WARNING)
             db.events().insert(
                 EventEntity(
@@ -460,6 +460,7 @@ class RecordingService : LifecycleService() {
                 ),
             )
         }
+        queuePlates(eventId)
         hub.banner("¡Atención adelante! $details", BannerKind.WARNING)
     }
 
@@ -624,7 +625,7 @@ class RecordingService : LifecycleService() {
         val ids = lockTracker.onEvent(loop.currentId, loop.previousId)
         pendingLockReason = reason
         val location = locationTracker.fresh()
-        withContext(Dispatchers.IO) {
+        val eventId = withContext(Dispatchers.IO) {
             if (ids.isNotEmpty()) db.segments().lock(ids, reason)
             db.events().insert(
                 EventEntity(
@@ -646,6 +647,12 @@ class RecordingService : LifecycleService() {
         }
         hub.banner(text, BannerKind.LOCK)
         beep()
+        queuePlates(eventId)
+    }
+
+    /** La lectura de patentes corre después, cuando los clips del evento ya se cerraron. */
+    private fun queuePlates(eventId: Long) {
+        if (settings.platesEnabled) app.plateScanner.enqueue(eventId)
     }
 
     private fun beep() {

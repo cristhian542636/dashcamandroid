@@ -1,5 +1,12 @@
 package dev.localdashcam.ui.gallery
 
+import kotlin.math.roundToInt
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.Image
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
 import androidx.annotation.OptIn
@@ -190,6 +197,7 @@ private fun ClipDetails(
                 if (e.details != null) {
                     Text(e.details, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
                 }
+                EventPlates(e)
                 TextButton(onClick = { onReport(e.id) }) { Text("Informe de incidente (PDF)") }
                 TelemetryFormat.coordinates(e.latitude, e.longitude)?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
@@ -248,5 +256,34 @@ private fun ClipDetails(
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
         )
+    }
+}
+
+/** Patentes leídas cerca del evento, con su recorte, y el botón para leerlas (de nuevo). */
+@Composable
+private fun EventPlates(e: EventEntity) {
+    val context = LocalContext.current
+    val scanner = context.app.plateScanner
+    val scan by scanner.state.collectAsStateWithLifecycle()
+    val plates by remember(e.id) { context.app.database.plates().observeForEvents(listOf(e.id)) }
+        .collectAsStateWithLifecycle(emptyList())
+    val busy = e.id in scan.pending
+    plates.forEach { p ->
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val bmp = remember(p.cropPath) { p.cropPath?.let { BitmapFactory.decodeFile(it)?.asImageBitmap() } }
+            if (bmp != null) Image(bmp, null, Modifier.height(28.dp))
+            Text(p.text, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+            Text("${p.votes} cuadros", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+        }
+    }
+    when {
+        busy && scan.eventId == e.id -> {
+            Text("Leyendo patentes… ${(scan.progress * 100).roundToInt()} %", style = MaterialTheme.typography.bodySmall)
+            LinearProgressIndicator(progress = { scan.progress }, modifier = Modifier.fillMaxWidth())
+        }
+        busy -> Text("Patentes: en cola (se leen cuando se cierra el clip)", style = MaterialTheme.typography.bodySmall)
+        else -> TextButton(onClick = { scanner.enqueue(e.id) }) {
+            Text(if (plates.isEmpty()) "Leer patentes (±10 s)" else "Volver a leer patentes")
+        }
     }
 }

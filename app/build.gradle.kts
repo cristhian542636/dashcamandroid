@@ -39,7 +39,7 @@ android {
 
     // El modelo se mapea en memoria directamente desde el APK: no debe comprimirse.
     androidResources {
-        noCompress += "tflite"
+        noCompress += listOf("tflite", "onnx")
     }
 
     buildFeatures {
@@ -91,6 +91,8 @@ dependencies {
     // IA en el dispositivo: LiteRT (CompiledModel) con acelerador GPU.
     implementation(libs.litert)
     implementation(libs.litert.gpu)
+    // Solo para leer patentes (modelos ONNX de fast-plate-ocr / open-image-models, MIT).
+    implementation(libs.onnxruntime.android)
 
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.ui)

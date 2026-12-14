@@ -68,6 +68,8 @@ data class Settings(
     val leadDepartureEnabled: Boolean = true,
     val speedLimitEnabled: Boolean = true,
     val overspeedToleranceKmh: Int = 5,
+    /** Leer patentes en los clips de los eventos (después, nunca en vivo). */
+    val platesEnabled: Boolean = true,
 ) {
     val videoProfile: VideoProfile get() = VideoProfile(resolution, 30)
 
@@ -125,6 +127,7 @@ class SettingsStore(private val context: Context) {
         val leadDepartureEnabled = booleanPreferencesKey("lead_departure_enabled")
         val speedLimitEnabled = booleanPreferencesKey("speed_limit_enabled")
         val overspeedToleranceKmh = intPreferencesKey("overspeed_tolerance_kmh")
+        val platesEnabled = booleanPreferencesKey("plates_enabled")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
@@ -160,6 +163,7 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.leadDepartureEnabled] = s.leadDepartureEnabled
             prefs[Keys.speedLimitEnabled] = s.speedLimitEnabled
             prefs[Keys.overspeedToleranceKmh] = s.overspeedToleranceKmh
+            prefs[Keys.platesEnabled] = s.platesEnabled
         }
     }
 
@@ -199,6 +203,7 @@ class SettingsStore(private val context: Context) {
             leadDepartureEnabled = this[Keys.leadDepartureEnabled] ?: d.leadDepartureEnabled,
             speedLimitEnabled = this[Keys.speedLimitEnabled] ?: d.speedLimitEnabled,
             overspeedToleranceKmh = this[Keys.overspeedToleranceKmh] ?: d.overspeedToleranceKmh,
+            platesEnabled = this[Keys.platesEnabled] ?: d.platesEnabled,
         )
     }
 

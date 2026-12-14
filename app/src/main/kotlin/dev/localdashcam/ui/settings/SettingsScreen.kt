@@ -239,6 +239,17 @@ fun SettingsScreen(onBack: () -> Unit, onPermissions: () -> Unit, onPerformance:
             ) { v -> update { it.copy(overspeedToleranceKmh = v.toInt()) } }
 
             HorizontalDivider()
+            Section("Patentes")
+            SwitchRow("Leer patentes en golpes, frenadas, avisos de colisión y bloqueos", s.platesEnabled) { v ->
+                update { it.copy(platesEnabled = v) }
+            }
+            Text(
+                "Se leen después, sobre los clips de ±10 s del evento, solo en el celular. " +
+                    "Las patentes son datos de terceros: compártelas solo para un reclamo o denuncia.",
+                style = MaterialTheme.typography.bodySmall, color = Color.Gray,
+            )
+
+            HorizontalDivider()
             Section("Sistema")
             OutlinedButton(onClick = onPermissions) { Text("Permisos y batería") }
             OutlinedButton(onClick = {
