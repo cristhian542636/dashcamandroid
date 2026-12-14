@@ -12,3 +12,6 @@ captures/
 # Exportación del modelo
 build/model-export/
 __pycache__/
+
+# Capturas para revisar el diseño (se regeneran con las pruebas)
+dist/capturas/

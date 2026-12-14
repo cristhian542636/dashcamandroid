@@ -1,5 +1,22 @@
 package dev.localdashcam.ui.trips
 
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Speed
+import dev.localdashcam.data.TripEntity
+import dev.localdashcam.ui.common.AppScreen
+import dev.localdashcam.ui.common.EventBadge
+import dev.localdashcam.ui.common.EventLook
+import dev.localdashcam.ui.common.Friendly
+import dev.localdashcam.ui.common.StatTile
+import dev.localdashcam.ui.theme.Card1
+import dev.localdashcam.ui.theme.Muted
+import dev.localdashcam.ui.theme.OkGreen
+import dev.localdashcam.ui.theme.RecordRed
+import dev.localdashcam.ui.theme.WarnYellow
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -73,7 +90,6 @@ import kotlin.math.hypot
 /** Velocidad a la que la línea alcanza el tono más claro. */
 private const val SPEED_FULL_KMH = 100f
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TripDetailScreen(
     tripId: Long,
@@ -96,53 +112,14 @@ fun TripDetailScreen(
     var confirmDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(t?.let { "Viaje del ${Format.dateTime(it.startedAt)}" } ?: "Viaje") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver") } },
-                actions = {
-                    IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Filled.Delete, "Borrar viaje") }
-                },
-            )
-        },
-    ) { padding ->
-        if (t == null) return@Scaffold
-        Row(Modifier.fillMaxSize().padding(padding).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            // Recorrido a la izquierda (apaisado), datos y eventos a la derecha.
-            Card(Modifier.weight(1.3f).fillMaxSize()) {
-                if (points.size < 2) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Sin recorrido: no hubo GPS en este viaje.", color = Color.Gray)
-                    }
-                } else {
-                    RouteMap(points, events, selected, onSelect = { selected = it }, Modifier.fillMaxSize())
-                }
-            }
-            Column(
-                Modifier.weight(1f).fillMaxSize().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(TripFormat.summaryLine(t), fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Línea: más clara = más rápido (hasta ${SPEED_FULL_KMH.toInt()} km/h). Pellizca para acercar.",
-                    style = MaterialTheme.typography.bodySmall, color = Color.Gray,
-                )
-                HorizontalDivider()
-                if (events.isEmpty()) Text("Sin eventos en este viaje.", color = Color.Gray)
-                events.forEach { e ->
-                    EventRow(
-                        e, selected = e.id == selected,
-                        onSelect = { selected = e.id },
-                        onClip = e.segmentId?.let { id -> { onOpenClip(id) } },
-                        onMaps = if (e.latitude != null && e.longitude != null) {
-                            { TripFormat.openInMaps(context, e.latitude, e.longitude, Labels.eventType(e.type)) }
-                        } else null,
-                        onReport = { onReport(e.id) },
-                    )
-                }
-            }
-        }
+    if (t != null) {
+        TripDetailContent(
+            t, points, events, selected, onSelect = { selected = it },
+            onBack = onBack, onDelete = { confirmDelete = true },
+            onOpenClip = onOpenClip,
+            onMaps = { e -> TripFormat.openInMaps(context, e.latitude!!, e.longitude!!, Labels.eventType(e.type)) },
+            onReport = onReport,
+        )
     }
 
     if (confirmDelete) {
@@ -165,6 +142,69 @@ fun TripDetailScreen(
 }
 
 @Composable
+fun TripDetailContent(
+    t: TripEntity,
+    points: List<TripPointEntity>,
+    events: List<EventEntity>,
+    selected: Long?,
+    onSelect: (Long) -> Unit,
+    onBack: () -> Unit,
+    onDelete: () -> Unit,
+    onOpenClip: (Long) -> Unit,
+    onMaps: (EventEntity) -> Unit,
+    onReport: (Long) -> Unit,
+) {
+    AppScreen(
+        "Viaje · ${Friendly.day(t.startedAt)}",
+        onBack,
+        subtitle = "${Friendly.clock(t.startedAt)} – ${Friendly.clock(t.endedAt)}",
+        actions = { IconButton(onClick = onDelete, modifier = Modifier.size(56.dp)) { Icon(Icons.Filled.Delete, "Borrar viaje") } },
+    ) { mod ->
+        Row(mod.fillMaxSize().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            // Recorrido a la izquierda (apaisado), datos y eventos a la derecha.
+            Box(Modifier.weight(1.2f).fillMaxSize().clip(MaterialTheme.shapes.medium).background(Card1)) {
+                if (points.size < 2) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("Sin recorrido: no hubo GPS en este viaje.", color = Muted)
+                    }
+                } else {
+                    RouteMap(points, events, selected, onSelect = onSelect, Modifier.fillMaxSize())
+                }
+            }
+            Column(
+                Modifier.weight(1f).fillMaxSize().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatTile(Friendly.km(t.distanceM), "recorridos", Icons.Filled.Route, Modifier.weight(1f))
+                    StatTile(Friendly.duration(t.endedAt - t.startedAt), "de viaje", Icons.Filled.Schedule, Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatTile("${t.averageKmh.toInt()} km/h", "promedio", Icons.Filled.Speed, Modifier.weight(1f))
+                    StatTile("${t.maxSpeedKmh.toInt()} km/h", "máxima", Icons.Filled.Speed, Modifier.weight(1f), tint = WarnYellow)
+                }
+                Text(
+                    if (events.isEmpty()) "Viaje tranquilo: sin eventos" else "Qué pasó (${events.size})",
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                if (points.size >= 2) {
+                    Text("Toca un punto del recorrido o un evento para ubicarlo. Pellizca para acercar.", style = MaterialTheme.typography.bodySmall, color = Muted)
+                }
+                events.forEach { e ->
+                    EventRow(
+                        e, selected = e.id == selected,
+                        onSelect = { onSelect(e.id) },
+                        onClip = e.segmentId?.let { id -> { onOpenClip(id) } },
+                        onMaps = if (e.latitude != null && e.longitude != null) { { onMaps(e) } } else null,
+                        onReport = { onReport(e.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun EventRow(
     e: EventEntity,
     selected: Boolean,
@@ -173,31 +213,33 @@ private fun EventRow(
     onMaps: (() -> Unit)?,
     onReport: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(8.dp)
+    val shape = MaterialTheme.shapes.medium
     Column(
-        Modifier.fillMaxWidth().clip(shape)
+        Modifier.fillMaxWidth().clip(shape).background(Card1)
             .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
             .pointerInput(e.id) { detectTapGestures { onSelect() } }
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(12.dp).clip(CircleShape).background(EventColors.of(e.type)))
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "${Format.time(e.timestamp)} ${Labels.eventType(e.type)} · ${TelemetryFormat.speed(e.speedKmh)}" +
-                    Labels.eventValue(e.type, e.value),
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            EventBadge(e.type, 40.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(Labels.eventType(e.type), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "${Friendly.clock(e.timestamp)} · ${TelemetryFormat.speed(e.speedKmh)}${Labels.eventValue(e.type, e.value)}",
+                    style = MaterialTheme.typography.bodySmall, color = Muted,
+                )
+            }
         }
-        e.details?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Color.Gray) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (onClip != null) OutlinedButton(onClick = onClip) { Text("Ver clip") }
-            if (onMaps != null) OutlinedButton(onClick = onMaps) { Text("Mapa") }
-            OutlinedButton(onClick = onReport) { Text("Informe") }
+        e.details?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Muted) }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (onClip != null) TextButton(onClick = onClip) { Icon(Icons.Filled.PlayCircle, null, Modifier.size(18.dp)); Text(" Ver video") }
+            if (onMaps != null) TextButton(onClick = onMaps) { Icon(Icons.Filled.Map, null, Modifier.size(18.dp)); Text(" Mapa") }
+            TextButton(onClick = onReport) { Icon(Icons.Filled.Description, null, Modifier.size(18.dp)); Text(" Informe") }
         }
         if (onClip == null) {
-            Text("El clip ya se borró (no estaba protegido).", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+            Text("El video ya se borró (no estaba protegido).", style = MaterialTheme.typography.bodySmall, color = Muted)
         }
     }
 }
@@ -249,7 +291,7 @@ private fun RouteMap(
         ) {
             size = this.size
             val proj = projection(points, located, size.width, size.height)
-            val stroke = 2.dp.toPx() / zoom
+            val stroke = 4.dp.toPx() / zoom
             for (i in 1 until points.size) {
                 val a = points[i - 1]
                 val b = points[i]
@@ -266,8 +308,8 @@ private fun RouteMap(
             // Inicio y fin.
             val first = points.first()
             val last = points.last()
-            drawCircle(Color.White, 4.dp.toPx() / zoom, Offset(proj.x(first.longitude), proj.y(first.latitude)))
-            drawCircle(Color.White, 4.dp.toPx() / zoom, Offset(proj.x(last.longitude), proj.y(last.latitude)), style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+            drawCircle(OkGreen, 7.dp.toPx() / zoom, Offset(proj.x(first.longitude), proj.y(first.latitude)))
+            drawCircle(RecordRed, 7.dp.toPx() / zoom, Offset(proj.x(last.longitude), proj.y(last.latitude)))
             for (e in located) {
                 val c = Offset(proj.x(e.longitude!!), proj.y(e.latitude!!))
                 val r = (if (e.id == selected) 9.dp else 6.dp).toPx() / zoom
@@ -275,11 +317,12 @@ private fun RouteMap(
                 drawCircle(EventColors.of(e.type), r, c)
             }
         }
-        Text(
-            "● inicio  ○ fin",
-            style = MaterialTheme.typography.labelSmall, color = Color.Gray,
-            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
-        )
+        Row(Modifier.align(Alignment.BottomStart).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("● ", color = OkGreen, style = MaterialTheme.typography.labelMedium)
+            Text("salida   ", color = Muted, style = MaterialTheme.typography.labelMedium)
+            Text("● ", color = RecordRed, style = MaterialTheme.typography.labelMedium)
+            Text("llegada   · más claro = más rápido", color = Muted, style = MaterialTheme.typography.labelMedium)
+        }
     }
 }
 
@@ -292,13 +335,5 @@ private fun projection(points: List<TripPointEntity>, events: List<EventEntity>,
 
 /** Colores de los eventos: siempre acompañados del nombre del evento en la lista. */
 object EventColors {
-    fun of(type: String): Color = when (type) {
-        "IMPACT" -> Color(0xFFFF5252)
-        "HARD_BRAKE" -> Color(0xFFFFAB40)
-        "FORWARD_COLLISION" -> Color(0xFFFF4081)
-        "MANUAL_LOCK" -> Color(0xFF40C4FF)
-        "OVERSPEED" -> Color(0xFFFFD740)
-        "PLATE_SCAN" -> Color(0xFFE0E0E0)
-        else -> Color(0xFFB388FF)
-    }
+    fun of(type: String): Color = EventLook.color(type)
 }
