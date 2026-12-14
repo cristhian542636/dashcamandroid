@@ -12,6 +12,8 @@ import dev.localdashcam.ui.onboarding.OnboardingScreen
 import dev.localdashcam.ui.record.RecordScreen
 import dev.localdashcam.ui.performance.PerformanceScreen
 import dev.localdashcam.ui.settings.SettingsScreen
+import dev.localdashcam.ui.trips.TripDetailScreen
+import dev.localdashcam.ui.trips.TripsScreen
 
 object Routes {
     const val ONBOARDING = "onboarding"
@@ -20,7 +22,10 @@ object Routes {
     const val PLAYER = "player/{id}"
     const val SETTINGS = "settings"
     const val PERFORMANCE = "performance"
+    const val TRIPS = "trips"
+    const val TRIP = "trip/{id}"
     fun player(id: Long) = "player/$id"
+    fun trip(id: Long) = "trip/$id"
 }
 
 @Composable
@@ -44,6 +49,7 @@ fun AppNav(
                 onStart = onStart, onStop = onStop, onLock = onLock,
                 onGallery = { nav.navigate(Routes.GALLERY) },
                 onSettings = { nav.navigate(Routes.SETTINGS) },
+                onTrips = { nav.navigate(Routes.TRIPS) },
             )
         }
         composable(Routes.GALLERY) {
@@ -62,6 +68,17 @@ fun AppNav(
                 onBack = { nav.popBackStack() },
                 onPermissions = { nav.navigate(Routes.ONBOARDING) },
                 onPerformance = { nav.navigate(Routes.PERFORMANCE) },
+            )
+        }
+        composable(Routes.TRIPS) {
+            TripsScreen(onOpen = { nav.navigate(Routes.trip(it)) }, onBack = { nav.popBackStack() })
+        }
+        composable(Routes.TRIP, arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            TripDetailScreen(
+                tripId = entry.arguments?.getLong("id") ?: 0L,
+                onBack = { nav.popBackStack() },
+                onOpenClip = { nav.navigate(Routes.player(it)) },
+                onReport = {},
             )
         }
         composable(Routes.PERFORMANCE) {

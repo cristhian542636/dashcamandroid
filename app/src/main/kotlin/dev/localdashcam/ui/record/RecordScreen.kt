@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BrightnessLow
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VideoLibrary
@@ -79,6 +80,7 @@ fun RecordScreen(
     onLock: () -> Unit,
     onGallery: () -> Unit,
     onSettings: () -> Unit,
+    onTrips: () -> Unit,
 ) {
     val context = LocalContext.current
     val hub = context.app.recorderHub
@@ -157,7 +159,7 @@ fun RecordScreen(
         Controls(
             recording = state.recording,
             onStart = onStart, onStop = onStop, onLock = onLock,
-            onGallery = onGallery, onSettings = onSettings,
+            onGallery = onGallery, onSettings = onSettings, onTrips = onTrips,
             onDim = { dimmed = true },
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
         )
@@ -263,6 +265,7 @@ private fun Controls(
     onLock: () -> Unit,
     onGallery: () -> Unit,
     onSettings: () -> Unit,
+    onTrips: () -> Unit,
     onDim: () -> Unit,
     modifier: Modifier,
 ) {
@@ -272,6 +275,7 @@ private fun Controls(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onGallery) { Icon(Icons.Filled.VideoLibrary, "Galería", tint = Color.White) }
+        IconButton(onClick = onTrips) { Icon(Icons.Filled.Route, "Viajes", tint = Color.White) }
         IconButton(onClick = onSettings, enabled = true) { Icon(Icons.Filled.Settings, "Ajustes", tint = Color.White) }
         FilledIconButton(
             onClick = if (recording) onStop else onStart,
