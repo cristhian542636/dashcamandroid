@@ -61,6 +61,13 @@ data class Settings(
     val laneCenterX: Float = 0.5f,
     val horizonY: Float = 0.45f,
     val aiBackend: AiBackend = AiBackend.AUTO,
+    // Fase 3: más avisos
+    val laneDepartureEnabled: Boolean = true,
+    val laneMinSpeedKmh: Int = 60,
+    val greenLightEnabled: Boolean = true,
+    val leadDepartureEnabled: Boolean = true,
+    val speedLimitEnabled: Boolean = true,
+    val overspeedToleranceKmh: Int = 5,
 ) {
     val videoProfile: VideoProfile get() = VideoProfile(resolution, 30)
 
@@ -112,6 +119,12 @@ class SettingsStore(private val context: Context) {
         val laneCenterX = floatPreferencesKey("lane_center_x")
         val horizonY = floatPreferencesKey("horizon_y")
         val aiBackend = stringPreferencesKey("ai_backend")
+        val laneDepartureEnabled = booleanPreferencesKey("lane_departure_enabled")
+        val laneMinSpeedKmh = intPreferencesKey("lane_min_speed_kmh")
+        val greenLightEnabled = booleanPreferencesKey("green_light_enabled")
+        val leadDepartureEnabled = booleanPreferencesKey("lead_departure_enabled")
+        val speedLimitEnabled = booleanPreferencesKey("speed_limit_enabled")
+        val overspeedToleranceKmh = intPreferencesKey("overspeed_tolerance_kmh")
     }
 
     val settings: Flow<Settings> = context.dataStore.data.map { it.toSettings() }
@@ -141,6 +154,12 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.laneCenterX] = s.laneCenterX
             prefs[Keys.horizonY] = s.horizonY
             prefs[Keys.aiBackend] = s.aiBackend.name
+            prefs[Keys.laneDepartureEnabled] = s.laneDepartureEnabled
+            prefs[Keys.laneMinSpeedKmh] = s.laneMinSpeedKmh
+            prefs[Keys.greenLightEnabled] = s.greenLightEnabled
+            prefs[Keys.leadDepartureEnabled] = s.leadDepartureEnabled
+            prefs[Keys.speedLimitEnabled] = s.speedLimitEnabled
+            prefs[Keys.overspeedToleranceKmh] = s.overspeedToleranceKmh
         }
     }
 
@@ -174,6 +193,12 @@ class SettingsStore(private val context: Context) {
             laneCenterX = this[Keys.laneCenterX] ?: d.laneCenterX,
             horizonY = this[Keys.horizonY] ?: d.horizonY,
             aiBackend = enumOr(this[Keys.aiBackend], d.aiBackend),
+            laneDepartureEnabled = this[Keys.laneDepartureEnabled] ?: d.laneDepartureEnabled,
+            laneMinSpeedKmh = this[Keys.laneMinSpeedKmh] ?: d.laneMinSpeedKmh,
+            greenLightEnabled = this[Keys.greenLightEnabled] ?: d.greenLightEnabled,
+            leadDepartureEnabled = this[Keys.leadDepartureEnabled] ?: d.leadDepartureEnabled,
+            speedLimitEnabled = this[Keys.speedLimitEnabled] ?: d.speedLimitEnabled,
+            overspeedToleranceKmh = this[Keys.overspeedToleranceKmh] ?: d.overspeedToleranceKmh,
         )
     }
 

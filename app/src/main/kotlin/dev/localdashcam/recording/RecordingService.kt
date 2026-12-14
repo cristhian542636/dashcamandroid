@@ -10,6 +10,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import dev.localdashcam.ai.DetectionRunner
+import dev.localdashcam.ai.DrivingAlert
+import dev.localdashcam.ai.DrivingAlertsConfig
+import dev.localdashcam.core.alert.AlertTone
+import dev.localdashcam.core.events.StopAndGoAlert
+import dev.localdashcam.core.events.StopAndGoConfig
+import dev.localdashcam.core.lane.LaneDepartureConfig
+import dev.localdashcam.core.lane.LaneSide
 import dev.localdashcam.alert.AlertPlayer
 import dev.localdashcam.app
 import dev.localdashcam.trips.TripRecorder
@@ -106,6 +113,7 @@ class RecordingService : LifecycleService() {
             state = hub.ai,
             egoSpeedKmh = { hub.state.value.speedKmh?.toDouble() },
             onAlert = { alert, assessment -> lifecycleScope.launch { onCollisionAlert(alert, assessment) } },
+            onDrivingAlert = { alert -> lifecycleScope.launch { onDrivingAlert(alert) } },
         )
         pipeline.analysis.setAnalyzer(detection.executor, detection)
         lifecycleScope.launch {
@@ -346,6 +354,62 @@ class RecordingService : LifecycleService() {
         detection.enabled = settings.aiEnabled && loop.isRunning && bound?.analysis != false
         detection.backendPreference = settings.aiBackend
         detection.collisionConfig = settings.collisionConfig(horizontalFovDeg)
+        detection.drivingConfig = DrivingAlertsConfig(
+            laneEnabled = settings.laneDepartureEnabled,
+            lane = LaneDepartureConfig(minSpeedKmh = settings.laneMinSpeedKmh.toDouble()),
+            stopAndGo = StopAndGoConfig(
+                greenLightEnabled = settings.greenLightEnabled,
+                leadDepartureEnabled = settings.leadDepartureEnabled,
+            ),
+        )
+    }
+
+    /** Avisos de la Fase 3: suenan, quedan como evento (sin proteger clips) y se muestran. */
+    private suspend fun onDrivingAlert(alert: DrivingAlert) {
+        if (!loop.isRunning) return
+        when (alert) {
+            is DrivingAlert.Lane -> {
+                if (!settings.laneDepartureEnabled) return
+                alertPlayer.play(AlertTone.LANE)
+                val side = if (alert.side == LaneSide.LEFT) "izquierda" else "derecha"
+                logEvent(EVENT_LANE_DEPARTURE, null, "Saliendo del carril hacia la $side")
+                hub.banner("Te estás saliendo del carril (hacia la $side)", BannerKind.WARNING)
+            }
+            is DrivingAlert.Go -> when (alert.kind) {
+                StopAndGoAlert.GREEN_LIGHT -> {
+                    if (!settings.greenLightEnabled) return
+                    alertPlayer.play(AlertTone.GO)
+                    logEvent(EVENT_GREEN_LIGHT, null, null)
+                    hub.banner("El semáforo cambió a verde", BannerKind.INFO)
+                }
+                StopAndGoAlert.LEAD_DEPARTED -> {
+                    if (!settings.leadDepartureEnabled) return
+                    alertPlayer.play(AlertTone.GO)
+                    logEvent(EVENT_LEAD_DEPARTED, null, null)
+                    hub.banner("El auto de adelante ya avanzó", BannerKind.INFO)
+                }
+            }
+        }
+    }
+
+    /** Registra un evento con hora, lugar y velocidad, asociado al clip en curso. */
+    private suspend fun logEvent(type: String, value: Double?, details: String?): Long {
+        val location = locationTracker.fresh()
+        val segmentId = loop.currentId ?: loop.previousId
+        return withContext(Dispatchers.IO) {
+            db.events().insert(
+                EventEntity(
+                    type = type,
+                    timestamp = System.currentTimeMillis(),
+                    segmentId = segmentId,
+                    latitude = location?.latitude,
+                    longitude = location?.longitude,
+                    speedKmh = LocationTracker.speedKmh(location),
+                    value = value,
+                    details = details,
+                ),
+            )
+        }
     }
 
     /** Aviso térmico: la IA es lo primero que se recorta, antes que el video. */
@@ -649,6 +713,10 @@ class RecordingService : LifecycleService() {
         const val ACTION_LOCK = "dev.localdashcam.LOCK"
         const val EVENT_MANUAL_LOCK = "MANUAL_LOCK"
         const val EVENT_FORWARD_COLLISION = "FORWARD_COLLISION"
+        const val EVENT_LANE_DEPARTURE = "LANE_DEPARTURE"
+        const val EVENT_GREEN_LIGHT = "GREEN_LIGHT"
+        const val EVENT_LEAD_DEPARTED = "LEAD_DEPARTED"
+        const val EVENT_OVERSPEED = "OVERSPEED"
         private const val THERMAL_LOG_RETENTION_MS = 30L * 24 * 60 * 60 * 1000
         private const val WAKE_LOCK_MAX_MS = 12 * 60 * 60 * 1000L
 

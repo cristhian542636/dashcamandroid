@@ -73,7 +73,7 @@ interface TripDao {
     @Query("SELECT * FROM trips ORDER BY startedAt DESC LIMIT 1") suspend fun latest(): TripEntity?
     @Query(
         """SELECT trips.*, (SELECT COUNT(*) FROM events e WHERE e.timestamp BETWEEN trips.startedAt AND trips.endedAt
-           AND e.type NOT LIKE 'THERMAL%') AS eventCount FROM trips ORDER BY startedAt DESC""",
+           AND e.type NOT LIKE 'THERMAL%' AND e.type NOT IN ('GREEN_LIGHT', 'LEAD_DEPARTED')) AS eventCount FROM trips ORDER BY startedAt DESC""",
     )
     fun observeSummaries(): Flow<List<TripSummary>>
     @Insert suspend fun insertPoint(point: TripPointEntity)

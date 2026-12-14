@@ -10,7 +10,17 @@ import dev.localdashcam.core.detection.CollisionConfig
 import dev.localdashcam.core.detection.ForwardCollisionEstimator
 import dev.localdashcam.core.detection.FramePreprocessor
 import dev.localdashcam.core.detection.TrackAssessment
+import dev.localdashcam.core.detection.Track
 import dev.localdashcam.core.detection.Tracker
+import dev.localdashcam.core.detection.DetectionClass
+import dev.localdashcam.core.detection.LightColor
+import dev.localdashcam.core.detection.PlanarFrame
+import dev.localdashcam.core.detection.TrafficLightColor
+import dev.localdashcam.core.events.LeadObservation
+import dev.localdashcam.core.events.LightObservation
+import dev.localdashcam.core.events.StopAndGoMonitor
+import dev.localdashcam.core.lane.LaneDepartureMonitor
+import dev.localdashcam.core.lane.LaneDetector
 import dev.localdashcam.core.detection.YoloDecoder
 import dev.localdashcam.data.AiBackend
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +39,7 @@ class DetectionRunner(
     private val state: MutableStateFlow<AiState>,
     private val egoSpeedKmh: () -> Double?,
     private val onAlert: (CollisionAlert, TrackAssessment?) -> Unit,
+    private val onDrivingAlert: (DrivingAlert) -> Unit = {},
 ) : ImageAnalysis.Analyzer, AutoCloseable {
 
     val executor: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "dashcam-ai") }
@@ -39,6 +50,7 @@ class DetectionRunner(
     @Volatile var maxFps = DEFAULT_MAX_FPS
     @Volatile var backendPreference = AiBackend.AUTO
     @Volatile var collisionConfig = CollisionConfig()
+    @Volatile var drivingConfig = DrivingAlertsConfig()
 
     // Solo se tocan desde el hilo de la IA.
     private var detector: ObjectDetector? = null
@@ -48,6 +60,9 @@ class DetectionRunner(
     private val decoder = YoloDecoder(numAnchors = ObjectDetector.NUM_ANCHORS)
     private val tracker = Tracker()
     private val estimator = ForwardCollisionEstimator()
+    private val laneDetector = LaneDetector()
+    private val laneMonitor = LaneDepartureMonitor()
+    private val stopAndGo = StopAndGoMonitor()
     private var lastRunMs = 0L
     private var lastFrameTs = 0L
     private var windowStartMs = 0L
@@ -108,7 +123,24 @@ class DetectionRunner(
         val tracks = tracker.update(detections, timestampMs)
         val config = collisionConfig
         estimator.config = config
-        val result = estimator.evaluate(tracks, egoSpeedKmh(), timestampMs)
+        val speed = egoSpeedKmh()
+        val result = estimator.evaluate(tracks, speed, timestampMs)
+
+        // Fase 3: carril, color de semáforos y avisos estando detenido, sobre la misma imagen.
+        val driving = drivingConfig
+        val frame = PlanarFrame(preprocessor.output, preprocessor.modelWidth, preprocessor.modelHeight, letterbox)
+        val lightColors = HashMap<Int, LightColor>()
+        for (t in tracks) {
+            if (t.missed == 0 && t.cls == DetectionClass.TRAFFIC_LIGHT) lightColors[t.id] = TrafficLightColor.classify(frame, t.box)
+        }
+        val lane = if (driving.laneEnabled) laneDetector.detect(frame, config.horizonY.toFloat(), config.laneCenterX.toFloat()) else null
+        if (lane != null) {
+            laneMonitor.config = driving.lane
+            laneMonitor.update(lane, speed, timestampMs)?.let { onDrivingAlert(DrivingAlert.Lane(it)) }
+        }
+        stopAndGo.config = driving.stopAndGo
+        val go = stopAndGo.update(speed, relevantLight(tracks, lightColors, config), leadVehicle(result.assessments), timestampMs)
+        go?.let { onDrivingAlert(DrivingAlert.Go(it)) }
         val t3 = System.nanoTime()
 
         result.alert?.let { alert ->
@@ -129,6 +161,7 @@ class DetectionRunner(
                 trackId = t.id, cls = t.cls, score = t.score, box = t.box,
                 inPath = a?.inPath ?: false, distanceM = a?.distanceM, ttcS = a?.ttcS,
                 danger = result.alert?.trackId == t.id,
+                lightColor = lightColors[t.id],
             )
         }
         val windowMs = now - windowStartMs
@@ -145,6 +178,7 @@ class DetectionRunner(
                 frameHeight = letterbox.srcHeight,
                 objects = objects,
                 lane = config,
+                laneEstimate = lane,
                 lastAlertAtMs = if (result.alert != null) System.currentTimeMillis() else s.lastAlertAtMs,
             )
             if (publishStats) {
@@ -163,6 +197,20 @@ class DetectionRunner(
             sumPre = 0.0; sumInf = 0.0; sumTotal = 0.0
         }
     }
+
+    /** El semáforo que importa: el más grande, arriba y cerca del centro. */
+    private fun relevantLight(tracks: List<Track>, colors: Map<Int, LightColor>, c: CollisionConfig): LightObservation? =
+        tracks.filter {
+            it.missed == 0 && it.cls == DetectionClass.TRAFFIC_LIGHT &&
+                it.box.centerX in (c.laneCenterX - 0.3).toFloat()..(c.laneCenterX + 0.3).toFloat() &&
+                it.box.bottom < c.horizonY + 0.1
+        }.maxByOrNull { it.box.area }?.let { LightObservation(it.id, it.box, colors[it.id] ?: LightColor.UNKNOWN) }
+
+    /** El vehículo más cercano dentro de tu carril. */
+    private fun leadVehicle(assessments: List<TrackAssessment>): LeadObservation? =
+        assessments.filter { it.inPath && it.cls != DetectionClass.PERSON }
+            .maxByOrNull { it.box.bottom }
+            ?.let { LeadObservation(it.trackId, it.cls, it.box, it.distanceM) }
 
     private fun ensureDetector(): ObjectDetector? {
         val preference = backendPreference

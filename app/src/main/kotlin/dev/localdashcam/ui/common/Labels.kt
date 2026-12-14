@@ -17,6 +17,10 @@ object Labels {
         "HARD_BRAKE" -> "Frenada brusca"
         "MANUAL_LOCK" -> "Protección manual"
         "FORWARD_COLLISION" -> "Aviso de colisión frontal"
+        "LANE_DEPARTURE" -> "Salida de carril"
+        "GREEN_LIGHT" -> "Semáforo en verde"
+        "LEAD_DEPARTED" -> "El auto de adelante avanzó"
+        "OVERSPEED" -> "Exceso de velocidad"
         "THERMAL" -> "Temperatura"
         "THERMAL_STOP" -> "Detenida por temperatura"
         else -> type
@@ -28,6 +32,7 @@ object Labels {
         return when (type) {
             "IMPACT", "HARD_BRAKE" -> String.format(Locale.getDefault(), " · %.1f g", value)
             "FORWARD_COLLISION" -> String.format(Locale.getDefault(), " · TTC %.1f s", value)
+            "OVERSPEED" -> String.format(Locale.getDefault(), " · límite %.0f km/h", value)
             else -> ""
         }
     }

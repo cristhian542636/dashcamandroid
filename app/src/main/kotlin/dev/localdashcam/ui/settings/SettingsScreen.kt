@@ -208,6 +208,37 @@ fun SettingsScreen(onBack: () -> Unit, onPermissions: () -> Unit, onPerformance:
             }
 
             HorizontalDivider()
+            Section("Más avisos al manejar")
+            Text(
+                "Usan la misma IA. Cada aviso suena distinto y queda registrado en el viaje.",
+                style = MaterialTheme.typography.bodySmall, color = Color.Gray,
+            )
+            SwitchRow("Salida de carril (dos tonos graves)", s.laneDepartureEnabled, enabled = s.aiEnabled) { v ->
+                update { it.copy(laneDepartureEnabled = v) }
+            }
+            SliderRow(
+                { "Salida de carril solo sobre ${(it / 10).toInt() * 10} km/h" },
+                s.laneMinSpeedKmh.toFloat(), 40f..100f, steps = 5,
+            ) { v -> update { it.copy(laneMinSpeedKmh = (v / 10).toInt() * 10) } }
+            Text(
+                "No sabe si pusiste el intermitente: al cambiar de carril puede sonar.",
+                style = MaterialTheme.typography.bodySmall, color = Color.Gray,
+            )
+            SwitchRow("Semáforo en verde (si sigues detenido)", s.greenLightEnabled, enabled = s.aiEnabled) { v ->
+                update { it.copy(greenLightEnabled = v) }
+            }
+            SwitchRow("El auto de adelante avanzó (si sigues detenido)", s.leadDepartureEnabled, enabled = s.aiEnabled) { v ->
+                update { it.copy(leadDepartureEnabled = v) }
+            }
+            SwitchRow("Límite de velocidad por señales y aviso de exceso", s.speedLimitEnabled, enabled = s.aiEnabled) { v ->
+                update { it.copy(speedLimitEnabled = v) }
+            }
+            SliderRow(
+                { "Avisar exceso a partir de +${it.toInt()} km/h sobre el límite" },
+                s.overspeedToleranceKmh.toFloat(), 0f..15f, steps = 14,
+            ) { v -> update { it.copy(overspeedToleranceKmh = v.toInt()) } }
+
+            HorizontalDivider()
             Section("Sistema")
             OutlinedButton(onClick = onPermissions) { Text("Permisos y batería") }
             OutlinedButton(onClick = {

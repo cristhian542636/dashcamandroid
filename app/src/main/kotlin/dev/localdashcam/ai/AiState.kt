@@ -3,6 +3,12 @@ package dev.localdashcam.ai
 import dev.localdashcam.core.detection.Box
 import dev.localdashcam.core.detection.CollisionConfig
 import dev.localdashcam.core.detection.DetectionClass
+import dev.localdashcam.core.detection.LightColor
+import dev.localdashcam.core.events.StopAndGoAlert
+import dev.localdashcam.core.events.StopAndGoConfig
+import dev.localdashcam.core.lane.LaneDepartureConfig
+import dev.localdashcam.core.lane.LaneEstimate
+import dev.localdashcam.core.lane.LaneSide
 
 /** Un objeto seguido en el último cuadro analizado (para el modo de depuración). */
 data class AiObject(
@@ -15,7 +21,22 @@ data class AiObject(
     val distanceM: Double?,
     val ttcS: Double?,
     val danger: Boolean,
+    /** Solo semáforos: color encendido. */
+    val lightColor: LightColor? = null,
 )
+
+/** Configuración de los avisos de la Fase 3 que dependen de la IA. */
+data class DrivingAlertsConfig(
+    val laneEnabled: Boolean = true,
+    val lane: LaneDepartureConfig = LaneDepartureConfig(),
+    val stopAndGo: StopAndGoConfig = StopAndGoConfig(),
+)
+
+/** Avisos de la Fase 3 (además del de colisión). */
+sealed interface DrivingAlert {
+    data class Lane(val side: LaneSide) : DrivingAlert
+    data class Go(val kind: StopAndGoAlert) : DrivingAlert
+}
 
 enum class AiPhase { OFF, LOADING, RUNNING, PAUSED_THERMAL, UNAVAILABLE }
 
@@ -37,5 +58,7 @@ data class AiState(
     val frameHeight: Int = 0,
     val objects: List<AiObject> = emptyList(),
     val lane: CollisionConfig = CollisionConfig(),
+    /** Líneas de carril detectadas en el último cuadro (modo depuración). */
+    val laneEstimate: LaneEstimate? = null,
     val lastAlertAtMs: Long? = null,
 )

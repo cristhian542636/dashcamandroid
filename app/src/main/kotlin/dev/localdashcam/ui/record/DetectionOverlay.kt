@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -17,6 +18,7 @@ import androidx.compose.ui.unit.sp
 import dev.localdashcam.ai.AiObject
 import dev.localdashcam.ai.AiState
 import dev.localdashcam.core.detection.DetectionClass
+import dev.localdashcam.core.detection.LightColor
 import dev.localdashcam.core.detection.ForwardCollisionEstimator
 import java.util.Locale
 
@@ -54,6 +56,21 @@ fun DetectionOverlay(ai: AiState, modifier: Modifier = Modifier) {
         drawPath(path, LANE, style = Stroke(width = 2f))
         drawLine(LANE.copy(alpha = 0.5f), Offset(content.left, top), Offset(content.right, top), strokeWidth = 1f)
 
+        // Líneas de carril detectadas (Fase 3): blancas punteadas.
+        ai.laneEstimate?.let { est ->
+            val y0 = lane.horizonY.toFloat() + (1f - lane.horizonY.toFloat()) * 0.2f
+            for (l in listOfNotNull(est.left, est.right)) {
+                drawLine(
+                    Color.White, Offset(x(l.xAt(y0)), y(y0)), Offset(x(l.xAt(1f)), y(1f)),
+                    strokeWidth = 4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f)),
+                )
+            }
+            est.offset?.let { off ->
+                val t = measurer.measure(String.format(Locale.getDefault(), "carril %+.2f", off), labelStyle.copy(color = Color.White))
+                drawText(t, topLeft = Offset(x(lane.laneCenterX.toFloat()) - t.size.width / 2, y(0.97f) - t.size.height))
+            }
+        }
+
         for (o in ai.objects) {
             val color = colorFor(o)
             val r = Rect(x(o.box.left), y(o.box.top), x(o.box.right), y(o.box.bottom))
@@ -84,6 +101,12 @@ private fun label(o: AiObject): String = buildString {
     append(o.cls.label)
     o.distanceM?.let { append(String.format(Locale.getDefault(), " %.0f m", it)) }
     o.ttcS?.let { if (it < 10) append(String.format(Locale.getDefault(), " · %.1f s", it)) }
+    when (o.lightColor) {
+        LightColor.RED -> append(" rojo")
+        LightColor.YELLOW -> append(" ámbar")
+        LightColor.GREEN -> append(" verde")
+        else -> {}
+    }
 }
 
 /** Rectángulo que ocupa un contenido de cierto aspecto encajado (FIT_CENTER) en [container]. */

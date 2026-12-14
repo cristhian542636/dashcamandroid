@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import dev.localdashcam.core.alert.AlertTone
+import dev.localdashcam.core.alert.Beep
 
 /**
  * Reproduce el aviso de colisión por la salida de audio activa: si el celular está conectado
@@ -54,15 +55,21 @@ class AlertPlayer(context: Context) {
         }
     }
 
-    /** Suena el aviso. Si ya está sonando, no lo superpone. Llamar desde el hilo principal. */
-    fun play() {
+    private var playingUrgent = false
+
+    /**
+     * Suena un aviso. Si ya hay uno sonando no lo superpone, salvo que este sea urgente
+     * (colisión), que interrumpe a los demás. Llamar desde el hilo principal.
+     */
+    fun play(beeps: List<Beep> = AlertTone.COLLISION, urgent: Boolean = beeps === AlertTone.COLLISION) {
         val now = SystemClock.elapsedRealtime()
-        if (now < playingUntil) return
+        if (now < playingUntil && (!urgent || playingUrgent)) return
         val lead = if (isBluetoothOutput) BT_LEAD_SILENCE_MS else 0
-        val durationMs = AlertTone.durationMs(leadSilenceMs = lead)
+        val durationMs = AlertTone.durationMs(beeps, leadSilenceMs = lead)
         try {
             release()
-            val pcm = AlertTone.synthesize(SAMPLE_RATE, leadSilenceMs = lead)
+            playingUrgent = urgent
+            val pcm = AlertTone.synthesize(SAMPLE_RATE, beeps, leadSilenceMs = lead)
             val t = AudioTrack.Builder()
                 .setAudioAttributes(attributes)
                 .setAudioFormat(
