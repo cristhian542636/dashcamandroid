@@ -45,7 +45,17 @@ class RouteProjection(
     /** El norte queda arriba. */
     fun y(latitude: Double): Float = (height - offsetY - (latitude - minLat) * scale).toFloat()
 
+    /** Inversa de [x]: longitud que cae en esa coordenada (para saber qué calles se ven). */
+    fun longitude(x: Float): Double = minLon + (x - offsetX) / (kx * scale)
+
+    /** Inversa de [y]. */
+    fun latitude(y: Float): Double = minLat + (height - offsetY - y) / scale
+
+    /** Metros que mide una unidad de dibujo (sin zoom). */
+    val metersPerUnit: Double get() = METERS_PER_DEG_LAT / scale
+
     companion object {
         private const val MIN_SPAN_DEG = 0.001
+        private const val METERS_PER_DEG_LAT = 111_320.0
     }
 }
