@@ -4,8 +4,9 @@ App Android de dashcam, **local-first**: todo el video, el GPS y los registros s
 celular. Pensada para un Samsung Galaxy S25 Ultra (Android 15, One UI 7) montado en el auto
 mientras manejas, con el aire acondicionado encendido.
 
-> Estado: **Fase 2 lista para probar en el auto** (IA en el dispositivo). La Fase 1 (dashcam
-> base) está completa y probada.
+> Estado: **0.4.1 "modo fresco"** lista para probar en el auto: menos calor, el asistente solo
+> avisa la salida de carril y el video lleva solo fecha y hora. Ver
+> [0.4.1: modo fresco](#041-modo-fresco-menos-calor).
 
 ## Qué hace (Fase 1)
 
@@ -17,16 +18,22 @@ mientras manejas, con el aire acondicionado encendido.
   siguiente, suena un aviso y registra el evento (hora, ubicación, velocidad, fuerza en g).
   También hay un botón **Proteger** en la pantalla y en la notificación.
 - **Metadatos**: un punto GPS por segundo en la base de datos, un `.srt` (subtítulos) junto a
-  cada clip y, opcionalmente, fecha, hora y velocidad dibujadas dentro del video.
-- **Protección térmica**: baja la calidad solo ante avisos reales del sistema (estado térmico
-  SEVERE o CRITICAL de Android), detiene en EMERGENCY y te avisa. Registra la temperatura cada
-  30 s (exportable a CSV desde Ajustes).
+  cada clip y, opcionalmente, **fecha y hora** dibujadas dentro del video. La velocidad no se
+  dibuja (desde 0.4.1): queda en el GPS guardado, el `.srt` y los informes PDF.
+- **Protección térmica por etapas** (desde 0.4.1): primero atenúa la pantalla y frena el
+  asistente, después baja la calidad del video, y en la última etapa sigue grabando en 720p en
+  vez de detenerse. Registra la temperatura cada 30 s (exportable a CSV desde Ajustes).
 - **Servicio en primer plano** con notificación fija (Proteger / Detener). Si Android lo mata,
   te avisa y la grabación se reanuda sola al volver a abrir la app.
 - Galería con filtro de protegidos, reproductor, exportar a la Galería de Samsung y compartir.
-- Pantalla encendida, **atenuada al mínimo** o apagada (la grabación sigue en todos los casos).
+- Pantalla encendida, **atenuada al mínimo** (por defecto desde 0.4.1: se atenúa sola al minuto)
+  o apagada. La grabación sigue en todos los casos.
 
 ## Qué hace (Fase 2: IA en el celular)
+
+> Desde 0.4.1 el **aviso de choque frontal viene apagado**: calentaba el celular y no aportaba en
+> el tráfico de Lima. Sigue disponible en Opciones avanzadas como *en prueba*. Solo si lo activas
+> se carga YOLO11n y aplica lo que sigue.
 
 - **Detección en tiempo real** de autos, buses, camiones, motos, bicicletas, peatones y
   semáforos con **YOLO11n**, corriendo en la **GPU** del celular con LiteRT (respaldo a CPU).
@@ -36,10 +43,10 @@ mientras manejas, con el aire acondicionado encendido.
 - Para evitar falsos avisos: solo cuenta lo que está en el trapecio de tu carril, exige que se
   acerque a más de 5,4 km/h, que tú vayas a más de 15 km/h (ajustable), 3 cuadros seguidos y
   5 s entre avisos. El tiempo a colisión sale de cómo crece la caja en el último segundo.
-- **La grabación nunca espera a la IA**: la IA corre en su propio hilo con cuadros de 1280×720
-  (desde la Fase 3, para leer señales lejanas; YOLO trabaja a 640×384) y descarta los que no alcanza a procesar. Máximo 12 cuadros/s; 5 con aviso térmico
-  MODERATE y en pausa desde CRITICAL. Si la cámara no admite IA junto con la calidad de video
-  elegida, se apaga la IA antes que bajar la calidad.
+- **La grabación nunca espera a la IA**: la IA corre en su propio hilo con cuadros de 640×360
+  (desde 0.4.1; YOLO trabaja a 640×384 con bandas) y descarta los que no alcanza a procesar.
+  Máximo 12 cuadros/s con el aviso de choque; 5 con calor. Si la cámara no admite el análisis
+  junto con la calidad de video elegida, se apaga el aviso antes que bajar la calidad.
 - Cada aviso queda en la base de datos (tipo, hora, lugar, velocidad, TTC, distancia) asociado
   al clip, que además queda **protegido** (solo ese clip, no los tres como en un golpe).
 - **Modo depuración**: cajas con clase, distancia estimada y TTC sobre la vista previa, y el
@@ -47,21 +54,14 @@ mientras manejas, con el aire acondicionado encendido.
 - **Pantalla de rendimiento** (Ajustes → Rendimiento de la IA): fps de la IA, tiempo por cuadro,
   GPU/CPU, estado térmico, temperatura de la batería (gráfico de 2 h), consumo en mA/W y en %/hora.
 
-## Qué hace (Fase 3: más avisos, viajes, informe, señales y patentes)
+## Qué hace (Fase 3: aviso de carril, viajes, informe y patentes)
 
-**Más avisos al manejar** (cada uno se puede apagar en Ajustes → *Avisos al manejar*):
+**Aviso al manejar** (Ajustes → *Avisos al manejar*):
 - **Salida de carril** (sobre 60 km/h, ajustable): detecta las líneas pintadas y avisa con dos
   tonos si te vas sobre una sin querer. Un cambio de carril completo no avisa dos veces; 10 s
-  entre avisos.
-- **Semáforo en verde**: si estás detenido frente a un semáforo en rojo y cambia a verde sin que
-  arranques, suena un "ding-dong" suave.
-- **El auto de adelante avanzó**: detenido detrás de otro auto, si este se aleja y tú sigues
-  quieto, avisa. Una vez por detención.
-- **Límite de velocidad por señales** (señal R-30 de Perú, 15 a 120 km/h, con "KPH" o "km/h"): la
-  app busca anillos rojos a la derecha y arriba del camino, lee el número y muestra **el límite
-  vigente en una señal redonda** arriba a la derecha. Si vas por encima del límite **más 5 km/h**
-  (ajustable 0–15) durante 3 s, suena un aviso y queda el evento *Exceso de velocidad*. Vuelve a
-  avisar solo después de bajar del límite. El límite se olvida tras 3 km sin ver otra señal.
+  entre avisos. No usa la red neuronal: es visión clásica sobre la imagen, liviana.
+- Los avisos de *semáforo en verde*, *el auto de adelante avanzó* y *exceso de velocidad por
+  señales* se **eliminaron en 0.4.1** (con su modelo), para bajar el calor.
 
 **Viajes** (botón *Viajes* en la pantalla de grabación):
 - Cada vez que grabas se arma un viaje con distancia, duración en movimiento, velocidad media y
@@ -97,14 +97,13 @@ mientras manejas, con el aire acondicionado encendido.
 La versión 0.4.0 cambia solo la interfaz; grabación, IA, viajes, informes y patentes funcionan igual.
 
 - **Grabación:** botón rojo grande que late mientras graba, "Grabando · 12:34", velocidad grande
-  con la señal del límite al lado (se pone roja si te pasas) y píldoras con ícono y color en vez
-  de números: *GPS*, *Temperatura normal / Algo caliente / Caliente*, *Guarda ~9 h* y *Asistente
-  activo*. Abajo, botones con nombre: Inicio · Videos · Viajes · ● · Proteger · Oscurecer ·
+  y píldoras con ícono y color en vez de números: *GPS*, *Temperatura normal / Algo caliente /
+  Caliente*, *Guarda ~9 h* y el estado del aviso de carril. Abajo, botones con nombre: Inicio · Videos · Viajes · ● · Proteger · Oscurecer ·
   Ajustes. Los avisos salen como tarjetas grandes con ícono, color y vibración.
-- **Hoy (Inicio):** saludo, botón *Empezar a manejar*, tu semana (km, tiempo, excesos, frenadas,
-  golpes), el último viaje con su recorrido y los videos con eventos recientes.
+- **Hoy (Inicio):** saludo, botón *Empezar a manejar*, tu semana (km, tiempo, salidas de carril,
+  frenadas, golpes), el último viaje con su recorrido y los videos con eventos recientes.
 - **Mis videos:** agrupados por día (Hoy, Ayer, "Lunes 8 de diciembre"), miniaturas grandes con
-  íconos de golpe, frenada, exceso, patentes y *Protegido*, y filtros *Todos · Protegidos · Con
+  íconos de golpe, frenada, carril, patentes y *Protegido*, y filtros *Todos · Protegidos · Con
   eventos · Con patentes*.
 - **Reproductor:** línea de tiempo con un punto de color por evento (tocarlo salta a ese momento),
   botones grandes *Proteger, Compartir, Leer patentes, Informe PDF, A la Galería, Eliminar*, la
@@ -113,8 +112,7 @@ La versión 0.4.0 cambia solo la interfaz; grabación, IA, viajes, informes y pa
 - **Mis viajes:** resumen de la semana, el mes o todo, y tarjetas por día con mini recorrido, km,
   minutos y los íconos de lo que pasó.
 - **Ajustes en palabras:** *Calidad de video Normal / Alta / Máxima*, *Sensibilidad a golpes Baja
-  / Media / Alta*, *¿Cuándo avisar del choque? Antes / Normal / Justo a tiempo*, cada aviso con
-  una línea de explicación y un botón **Escuchar**. Todo lo técnico (resolución, códec, bitrate,
+  / Media / Alta*, el aviso de carril con una línea de explicación y un botón **Escuchar**. Todo lo técnico (resolución, códec, bitrate,
   umbrales en g, calibración del carril, depuración, rendimiento, CSV) quedó en **Opciones
   avanzadas**. Si cambias algo allí, el nivel simple dice *Personalizada*.
 
@@ -124,10 +122,44 @@ La versión 0.4.0 cambia solo la interfaz; grabación, IA, viajes, informes y pa
 | Calidad Alta | 1080p, H.265 (si el celular lo soporta), 24 Mbps |
 | Calidad Máxima | 4K, H.265 (si lo soporta), bitrate automático |
 | Golpes Baja / Media / Alta | golpe 3,5 / 2,5 / 1,8 g · frenada 0,8 / 0,6 / 0,45 g |
-| Aviso de choque Antes / Normal / Justo | 2,5 / 2,0 / 1,5 s antes del choque estimado |
 
 - **Bienvenida paso a paso:** un permiso por pantalla, con su ícono y para qué sirve; al
   concederlo pasa solo al siguiente. Solo la cámara es obligatoria.
+
+## 0.4.1: modo fresco (menos calor)
+
+En un viaje real de 40 minutos el celular se calentó tanto que Samsung cerró la app y no dejó
+abrir otras hasta enfriarse. La 0.4.1 quita todo lo que calentaba y no aportaba:
+
+| Antes (0.4.0) | Ahora (0.4.1) |
+|---|---|
+| Fecha, hora **y velocidad** dibujadas en el video | Solo **fecha y hora** (`2026-12-13 20:31:05`). La velocidad sigue en el GPS guardado, el `.srt` y los informes PDF |
+| YOLO11n analizando 12 cuadros/s a 1280×720 todo el tiempo | Sin YOLO. Solo el **aviso de carril**, a 640×360, máximo 5 cuadros/s, y **solo desde ~55 km/h con GPS** (en la ciudad queda en espera, sin analizar nada) |
+| Aviso de choque frontal encendido | Apagado. En Opciones avanzadas como *en prueba (calienta más)* |
+| Señales de velocidad, semáforo en verde, "el auto avanzó" | Eliminados (código y modelo) |
+| Pantalla encendida con vista previa | Se **atenúa sola al minuto** de grabar y suelta la vista previa de la cámara. Tocarla la despierta 20 s |
+| Detenerse en EMERGENCY | **Nunca se detiene por calor**: protección por etapas (abajo) |
+
+**Protección por etapas** (el estado térmico lo da Android; el *margen térmico* adelanta las dos
+primeras etapas antes de que Android avise):
+
+| Etapa | Qué hace la app |
+|---|---|
+| Tibio (LIGHT) | Pantalla atenuada aunque elegiste *Encendida*; carril a 2 cuadros/s |
+| Caliente (MODERATE) | Aviso de carril en pausa (avisa una vez); la grabación sigue igual |
+| Muy caliente (SEVERE) | Video un escalón abajo (4K → 1080p30, 1080p30 → 1080p24) |
+| Crítico (CRITICAL) | Dos escalones abajo |
+| Emergencia (EMERGENCY) | La calidad más baja (720p24), **pero sigue grabando** |
+| Apagado (SHUTDOWN) | El celular se apaga: la app cierra el clip para no perderlo |
+
+Al enfriarse, la calidad vuelve de a un escalón cada 2 minutos.
+
+**Carga + calor:** si el celular está caliente (batería ≥ 40 °C o etapa *Caliente*) y cargando,
+la app avisa una vez por viaje: conviene un cargador normal, sin carga rápida (ver
+[Configuración de Samsung](#configuración-de-samsung-one-ui-7)).
+
+> Si Samsung decide por su cuenta cerrar la cámara por temperatura (su propia protección), la
+> app no lo puede impedir; las etapas buscan que el celular nunca llegue a ese punto.
 
 ## Privacidad
 
@@ -154,11 +186,10 @@ core/   Lógica pura en Kotlin/JVM, con pruebas unitarias:
         política térmica, formato de metadatos/SRT, y en la Fase 2:
         preproceso de cuadros, decodificación YOLO, seguimiento, colisión
         frontal, sonido del aviso y consumo de batería; en la Fase 3: viajes,
-        proyección del recorrido, carril, semáforo/auto que avanza, señales de
-        velocidad (anillos rojos y límite vigente) y formato de patentes de Perú.
+        proyección del recorrido, carril y formato de patentes de Perú.
 app/    App Android:
         recording/  servicio, cámara (CameraX), segmentos, superposición, notificaciones
-        ai/         modelo YOLO11n (LiteRT), clasificador de señales y el analizador de cuadros
+        ai/         modelo YOLO11n (LiteRT, solo con el aviso de choque) y el analizador de cuadros
         trips/      viajes a partir del GPS
         report/     informe de incidente en PDF
         plates/     lectura de patentes sobre los clips de un evento (ONNX Runtime)
@@ -169,9 +200,8 @@ app/    App Android:
         ui/         pantallas en Compose: grabación, Hoy, Mis videos, reproductor, viajes,
                     ajustes, bienvenida, rendimiento; common/ tiene los componentes y textos
                     amigables (Friendly, EventLook)
-tools/  Exportación reproducible del modelo (export_model.sh, verify_model.py),
-        entrenamiento del clasificador de señales (speed_signs/) y descarga de los
-        modelos de patentes (plates/fetch_models.sh)
+tools/  Exportación reproducible del modelo (export_model.sh, verify_model.py) y
+        descarga de los modelos de patentes (plates/fetch_models.sh)
 ```
 
 ### Librerías y por qué
@@ -281,6 +311,10 @@ Samsung cierra agresivamente las apps en segundo plano. Para que no corte la gra
    Proteger/Detener).
 4. Opcional: Ajustes → Mantenimiento del dispositivo → **Reinicio automático**. Si está
    activado, configura un horario en que no manejes.
+5. **Menos calor al cargar** (recomendado desde 0.4.1): Ajustes → Batería → **Más ajustes de
+   batería** → apaga **Carga rápida** (y *Carga súper rápida* si aparece). En el auto, un
+   cargador normal de 10–15 W alcanza para grabar con la pantalla atenuada y calienta mucho
+   menos. Si tienes *Proteger batería*, puede quedar activado.
 
 ## Rutina de Samsung: abrir la dashcam al subir al auto
 
@@ -310,8 +344,8 @@ celular mientras manejas.
 ### 1. Prueba en casa (5 minutos)
 1. Abre la app y graba 3 minutos apuntando a la calle o a un reloj.
 2. Detén y entra a **Galería**: deben aparecer 3 clips de ~1 minuto.
-3. Abre uno: se debe ver la fecha/hora abajo a la izquierda. Con GPS, también la velocidad
-   (y los subtítulos del `.srt`).
+3. Abre uno: se debe ver la fecha y hora abajo a la izquierda (desde 0.4.1, sin velocidad; la
+   velocidad está en los subtítulos del `.srt` y en los informes).
 4. Prueba **Exportar a Galería** y **Compartir** con un clip.
 
 ### 2. Montaje
@@ -344,6 +378,7 @@ celular mientras manejas.
 
 ### 7. Temperatura
 - En un día caluroso, si Android emite un aviso térmico verás "Temperatura alta: grabando en …".
+  Desde 0.4.1 ver también las pruebas 28–32.
 - Ajustes → **Exportar registro de temperaturas (CSV)** y envíamelo para ajustar la política.
 
 ### 8. Recuperación
@@ -357,11 +392,14 @@ celular mientras manejas.
 
 ### Fase 2: IA y aviso de colisión
 
+> Desde 0.4.1 estas pruebas (10–15) solo aplican si activas *Aviso de choque frontal (en
+> prueba)* en Opciones avanzadas. No hace falta hacerlas.
+
 **10. En casa (5 minutos).**
 - Ajustes → *Probar sonido del aviso*: con el celular conectado al auto por Bluetooth tiene que
   sonar por los parlantes del auto, también con música puesta (la música baja un momento).
 - Activa *Modo depuración* y apunta la cámara a la calle o a una pantalla con video de tráfico:
-  deben aparecer cajas (celeste = fuera de tu carril, amarillo = en tu carril, morado = semáforo).
+  deben aparecer cajas (celeste = fuera de tu carril, amarillo = en tu carril).
   Arriba a la derecha debe decir **IA GPU 12 fps** (aprox.).
 - Ajustes → *Rendimiento de la IA*: anota el tiempo por cuadro y si dice GPU o CPU.
 
@@ -386,27 +424,15 @@ reproductor, el evento con TTC, distancia y velocidad.
 **15. Calor y batería.** Después de 30–60 minutos mira la pantalla de rendimiento: estado
 térmico, temperatura y %/hora (con y sin cargador). Si la IA se pausa por calor, cuéntamelo.
 
-### Fase 3: avisos, viajes, informe, señales y patentes
+### Fase 3: aviso de carril, viajes, informe y patentes
 
-**16. Señales de velocidad (en casa).** Con *Modo depuración* activado, apunta la cámara a la foto
-de las señales en otra pantalla o impresa: cada anillo rojo debe tener un cuadro blanco con el
-número leído y el porcentaje (p. ej. `40 97%`). Después de dos lecturas iguales aparece la señal
-redonda con el límite arriba a la derecha.
-
-**17. Señales en la calle (20–30 minutos).** Maneja por calles con señales de velocidad máxima.
-Anota cuántas viste tú y cuántas leyó la app (la señal redonda cambia), y si leyó alguna mal.
-Pasar sobre el límite + 5 km/h por 3 s debe hacer sonar **tres pitidos cortos**; la señal se pone
-roja. Con el modo depuración apagado. **No aceleres para probarlo si no es seguro.**
+(Las pruebas 16, 17, 19 y 23 eran de señales, semáforo y rendimiento con todo encendido; se
+quitaron en 0.4.1.)
 
 **18. Salida de carril (autopista, más de 60 km/h).** Acércate despacio a la línea de tu carril sin
 poner la direccional: deben sonar **dos tonos graves**. Un cambio de carril normal también
 avisa (la app no ve la direccional), pero solo una vez. Anota avisos falsos (curvas, líneas
 borradas, de noche).
-
-**19. Semáforo y auto de adelante.** Detenido en un rojo, espera sin arrancar cuando cambie a
-verde: debe sonar un "ding-dong" suave. Detenido detrás de otro auto, deja que avance unos metros: el
-mismo aviso. Si te distraes con frecuencia en semáforos es útil; si suena de más, se apaga en
-Ajustes.
 
 **20. Viajes.** Después de manejar, abre *Viajes* (ícono de ruta): debe aparecer el viaje con
 distancia, tiempo y velocidades, el recorrido dibujado con colores y los eventos marcados. Toca
@@ -424,10 +450,6 @@ visible (a 2–5 m). Detén la grabación (para que el clip se cierre) y abre el
 adelante. Anota cuántas patentes leyó bien, cuántas mal y cuántas no leyó. De noche, prueba
 también una.
 
-**23. Rendimiento con todo encendido.** Tras 30–60 minutos, mira la pantalla de rendimiento:
-*Búsqueda de señales* (ms), *Cuadro analizado* (debería ser 1280x720), fps de la IA, temperatura
-y %/hora. Compáralo con la Fase 2.
-
 ### 0.4.0: interfaz nueva
 
 **24. Primer vistazo (en casa).** Abre la app: con los permisos ya dados va directo a la cámara.
@@ -435,7 +457,7 @@ Toca cada botón de abajo (Inicio, Videos, Viajes, Ajustes) y vuelve. Anota cual
 cortado, botón difícil de tocar o pantalla que se vea mal en el soporte.
 
 **25. Manejando.** Revisa de un vistazo, sin quitar la vista del camino más de un segundo: ¿se
-leen bien la velocidad, el límite y las píldoras (GPS, temperatura, espacio, asistente)? Cuando
+leen bien la velocidad y las píldoras (GPS, temperatura, espacio, aviso de carril)? Cuando
 salga un aviso, ¿la tarjeta y la vibración se notan?
 
 **26. Mis videos y reproductor.** Prueba los filtros *Con eventos* y *Con patentes*. En un video
@@ -445,6 +467,32 @@ con evento, toca el punto de color de la línea de tiempo: debe saltar a ese mom
 **27. Ajustes simples.** Toca *Escuchar* en cada aviso (con el auto conectado por Bluetooth). Cambia
 *Calidad de video* a *Alta* y graba un clip: en Opciones avanzadas debe verse 1080p, H.265, 24
 Mbps. Vuelve a *Normal* después.
+
+### 0.4.1: modo fresco
+
+**28. Pantalla atenuada (en casa, 3 minutos).** Empieza a grabar sin tocar nada: al minuto la
+pantalla debe ponerse negra con la hora y "Sigue grabando". Tócala: vuelve la cámara y a los 20 s
+sin tocar se atenúa de nuevo. Después revisa en Mis videos que el clip **no tenga cortes ni
+saltos** en el momento en que la pantalla se atenuó o despertó (mira la hora dibujada).
+
+**29. Video sin velocidad.** Abre un clip: abajo a la izquierda solo debe verse la fecha y la
+hora. Abre su *Informe PDF*: la velocidad debe aparecer en el gráfico.
+
+**30. Carril solo en carretera.** En la ciudad, debajo de ~55 km/h, la píldora debe decir
+*Carril: desde 60 km/h* (en espera). En la Vía Expresa o Panamericana, sobre 60 km/h, debe
+cambiar a *Vigilando el carril*. Acércate despacio a la línea sin direccional: dos tonos graves.
+
+**31. Viaje largo con calor (60 minutos o más, el mismo recorrido del día que se calentó).**
+Con el soporte y el cargador de siempre y el aire acondicionado como siempre:
+- La grabación **no debe detenerse**. Anota si viste avisos de "Celular caliente…" o
+  "Temperatura alta: grabando en…" y a qué minuto.
+- Si el cargador es de carga rápida, debe salir una vez el aviso de *Celular caliente y
+  cargando*. Prueba otro día con la carga rápida apagada (Configuración de Samsung, paso 5).
+- Al llegar: Ajustes → Opciones avanzadas → **Exportar registro de temperaturas (CSV)** y
+  envíamelo junto con el de 0.4.0 si lo tienes, para comparar.
+
+**32. Samsung no bloquea.** Al terminar el viaje largo, abre la cámara de Samsung y otra app: no
+debe aparecer el aviso de Samsung de que el celular está demasiado caliente.
 
 ### Registros técnicos (opcional)
 
@@ -462,10 +510,11 @@ adb logcat -s RecordingService SegmentLoop CameraPipeline LoopCleaner OverlayRen
 - Cualquier corte de la grabación (hora aproximada) y en qué modo de pantalla estabas.
 - Fase 2: avisos falsos (hora y qué había adelante), avisos que no sonaron, si suena bien por
   el auto, los números de la pantalla de rendimiento y si vista previa o video se ven distintos.
-- Fase 3: señales vistas vs. leídas (y lecturas equivocadas), avisos de carril falsos, si los
-  avisos de semáforo/auto de adelante sirven o molestan, patentes leídas bien/mal/no leídas, y
-  si el viaje y el informe se ven bien.
+- Fase 3: avisos de carril falsos, patentes leídas bien/mal/no leídas, y si el viaje y el
+  informe se ven bien.
 - 0.4.0: qué pantalla o texto sigue pareciendo técnico o confuso, y qué te gustaría ver en Hoy.
+- 0.4.1: si la grabación se detuvo o no, a qué minuto salió cada aviso de calor, el CSV de
+  temperaturas, si el cargador es de carga rápida, y si el video tiene cortes al atenuarse.
 
 ## Limitaciones conocidas
 
@@ -484,15 +533,10 @@ adb logcat -s RecordingService SegmentLoop CameraPipeline LoopCleaner OverlayRen
 - IA: de noche o con lluvia fuerte la detección empeora (el modelo es pequeño).
 - Sin GPS (túneles, recién encendido) el aviso no puede saber tu velocidad y funciona igual,
   así que podría sonar a muy baja velocidad en esos momentos.
-- Señales: solo lee la señal R-30 de velocidad máxima (anillo rojo con número). No conoce los
-  límites que no están señalizados (p. ej. 60 km/h en avenidas, 30 km/h en zona escolar) ni las
-  señales electrónicas, y busca solo a la derecha y arriba del camino. Las señales sucias,
-  descoloridas, tapadas o muy pequeñas (más de ~40 m) pueden no leerse. El clasificador se
-  entrenó con imágenes sintéticas y se validó con tu foto, no con miles de señales reales.
-- Señales: el límite dura hasta la próxima señal o 3 km; si giras a otra calle sin señal, puede
-  quedar el límite anterior.
 - Carril: necesita líneas pintadas visibles; con líneas borradas, lluvia, de noche o en curvas
-  cerradas puede no verlas. No sabe si pusiste la direccional.
+  cerradas puede no verlas. No sabe si pusiste la direccional. Sin GPS (túneles) queda en espera.
+- Pantalla atenuada: al atenuarse o despertar, la cámara suelta o retoma la vista previa. Si en
+  la prueba 28 ves un salto en el video en ese momento, cuéntamelo.
 - Patentes: el OCR (fast-plate-ocr) se entrenó con placas de muchos países pero **no lista Perú**.
   Se probó con placas peruanas sintéticas (≈92 % exactas sin corrección), no con fotos reales:
   la precisión real se mide en las pruebas 21–22. Placas a más de ~8–10 m, de noche, sucias o
@@ -526,7 +570,3 @@ siguiente paso es probar la NPU (con el modelo cuantizado a INT8) y medir el con
 - LiteRT: Apache 2.0.
 - Modelos de patentes: detector de open-image-models y OCR de fast-plate-ocr, ambos **MIT**
   (ver `third_party/open-image-models/` y `third_party/fast-plate-ocr/`). ONNX Runtime: MIT.
-- Clasificador de señales (`speed_sign_32.tflite`): entrenado para este proyecto con
-  `tools/speed_signs/train_speed_signs.py`. Las tipografías usadas solo para generar las imágenes
-  de entrenamiento (Overpass, Barlow Condensed, Roboto Condensed, Archivo Narrow, DejaVu,
-  Liberation) son OFL / libres y no van dentro del APK.
