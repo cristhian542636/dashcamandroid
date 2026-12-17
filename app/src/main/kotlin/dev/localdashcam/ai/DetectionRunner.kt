@@ -10,23 +10,11 @@ import dev.localdashcam.core.detection.CollisionConfig
 import dev.localdashcam.core.detection.ForwardCollisionEstimator
 import dev.localdashcam.core.detection.FramePreprocessor
 import dev.localdashcam.core.detection.TrackAssessment
-import dev.localdashcam.core.detection.Track
 import dev.localdashcam.core.detection.Tracker
-import dev.localdashcam.core.detection.DetectionClass
-import dev.localdashcam.core.detection.LightColor
 import dev.localdashcam.core.detection.PlanarFrame
-import dev.localdashcam.core.detection.TrafficLightColor
-import dev.localdashcam.core.events.LeadObservation
-import dev.localdashcam.core.events.LightObservation
-import dev.localdashcam.core.events.StopAndGoMonitor
 import dev.localdashcam.core.lane.LaneDepartureMonitor
 import dev.localdashcam.core.lane.LaneDetector
 import dev.localdashcam.core.detection.YoloDecoder
-import dev.localdashcam.core.detection.Box
-import dev.localdashcam.core.speedlimit.RgbImage
-import dev.localdashcam.core.speedlimit.RingFinder
-import dev.localdashcam.core.speedlimit.SpeedLimitEvent
-import dev.localdashcam.core.speedlimit.SpeedLimitTracker
 import dev.localdashcam.data.AiBackend
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -34,10 +22,12 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
- * Analizador de cuadros de CameraX: preproceso → YOLO11n → decodificación → seguimiento →
- * riesgo de colisión. Corre en un hilo propio; CameraX entrega solo el cuadro más reciente
- * (KEEP_ONLY_LATEST) y además se limita a [maxFps], así que si la IA va lenta se saltan
- * cuadros y la grabación no se entera.
+ * Analizador de cuadros de CameraX. Siempre: preproceso → carril (método liviano, sin red
+ * neuronal), y solo si vas a velocidad de carril. Con el aviso de choque frontal activado
+ * (Opciones avanzadas, en prueba) además: YOLO11n → seguimiento → riesgo de colisión.
+ * Corre en un hilo propio; CameraX entrega solo el cuadro más reciente (KEEP_ONLY_LATEST) y
+ * además se limita a [maxFps], así que si la IA va lenta se saltan cuadros y la grabación no
+ * se entera.
  */
 class DetectionRunner(
     private val context: Context,
@@ -67,15 +57,6 @@ class DetectionRunner(
     private val estimator = ForwardCollisionEstimator()
     private val laneDetector = LaneDetector()
     private val laneMonitor = LaneDepartureMonitor()
-    private val stopAndGo = StopAndGoMonitor()
-    private val speedLimit = SpeedLimitTracker()
-    private var signClassifier: SpeedSignClassifier? = null
-    private var signUnavailable = false
-    private var signs: List<AiSign> = emptyList()
-    private val crop = FloatArray(RingFinder.SIZE * RingFinder.SIZE)
-    private var lastSignRegion: RgbImage? = null
-    private var sumSign = 0.0
-    private var signFrames = 0
     private var lastRunMs = 0L
     private var lastFrameTs = 0L
     private var windowStartMs = 0L
@@ -93,33 +74,35 @@ class DetectionRunner(
             idle(if (!enabled) AiPhase.OFF else AiPhase.PAUSED_THERMAL)
             return
         }
-        // Limitador: no más de maxFps cuadros por segundo.
-        if (now - lastRunMs < 1000f / maxFps) {
+        val driving = drivingConfig
+        val collision = driving.collisionEnabled
+        if (!collision) releaseDetector()
+        val speed = egoSpeedKmh()
+        // Solo carril: no hace falta mirar la calle yendo despacio (ni sin GPS).
+        if (!collision && (!driving.laneEnabled || speed == null || speed < driving.lane.minSpeedKmh - LANE_ARM_MARGIN_KMH)) {
+            image.close()
+            idle(AiPhase.STANDBY)
+            return
+        }
+        // Limitador: no más de maxFps cuadros por segundo (el carril necesita menos).
+        val fpsCap = if (collision) maxFps else minOf(maxFps, LANE_MAX_FPS)
+        if (now - lastRunMs < 1000f / fpsCap) {
             image.close()
             return
         }
         lastRunMs = now
 
-        val model = ensureDetector()
-        if (model == null) {
-            image.close()
-            return
-        }
+        val model = if (collision) {
+            ensureDetector() ?: run {
+                image.close()
+                return
+            }
+        } else null
 
         val t0 = System.nanoTime()
         val timestampMs = image.imageInfo.timestamp.takeIf { it > 0 }?.div(1_000_000) ?: now
-        val driving = drivingConfig
-        var signRegion: RgbImage? = null
         val letterbox = try {
             val plane = image.planes[0]
-            // Señales: se copia solo la zona donde suelen estar (derecha y arriba), cuadro por medio.
-            if (driving.speedLimitEnabled && framesAnalyzed % SIGN_EVERY_N_FRAMES == 0L) {
-                signRegion = RgbImage.fromRgba(
-                    plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride,
-                    image.imageInfo.rotationDegrees, SIGN_LEFT, SIGN_TOP, SIGN_RIGHT, SIGN_BOTTOM,
-                    reuse = lastSignRegion,
-                ).also { lastSignRegion = it }
-            }
             preprocessor.process(
                 plane.buffer, image.width, image.height, plane.rowStride,
                 image.imageInfo.rotationDegrees, plane.pixelStride,
@@ -130,7 +113,7 @@ class DetectionRunner(
         val t1 = System.nanoTime()
 
         val raw = try {
-            model.run(preprocessor.output)
+            model?.run(preprocessor.output)
         } catch (t: Throwable) {
             Log.e(TAG, "Fallo en la inferencia", t)
             dropDetector("Error de la IA: ${t.message}")
@@ -142,43 +125,21 @@ class DetectionRunner(
         if (timestampMs - lastFrameTs > STALE_GAP_MS) tracker.clear()
         lastFrameTs = timestampMs
 
-        val detections = decoder.decode(raw, letterbox)
-        val tracks = tracker.update(detections, timestampMs)
         val config = collisionConfig
+        val tracks = if (raw != null) tracker.update(decoder.decode(raw, letterbox), timestampMs) else emptyList()
         estimator.config = config
-        val speed = egoSpeedKmh()
-        val result = estimator.evaluate(tracks, speed, timestampMs)
+        val result = if (raw != null) estimator.evaluate(tracks, speed, timestampMs) else null
 
-        // Fase 3: carril, color de semáforos y avisos estando detenido, sobre la misma imagen.
+        // Carril sobre la misma imagen ya reducida.
         val frame = PlanarFrame(preprocessor.output, preprocessor.modelWidth, preprocessor.modelHeight, letterbox)
-        val lightColors = HashMap<Int, LightColor>()
-        for (t in tracks) {
-            if (t.missed == 0 && t.cls == DetectionClass.TRAFFIC_LIGHT) lightColors[t.id] = TrafficLightColor.classify(frame, t.box)
-        }
         val lane = if (driving.laneEnabled) laneDetector.detect(frame, config.horizonY.toFloat(), config.laneCenterX.toFloat()) else null
         if (lane != null) {
             laneMonitor.config = driving.lane
             laneMonitor.update(lane, speed, timestampMs)?.let { onDrivingAlert(DrivingAlert.Lane(it)) }
         }
-        stopAndGo.config = driving.stopAndGo
-        val go = stopAndGo.update(speed, relevantLight(tracks, lightColors, config), leadVehicle(result.assessments), timestampMs)
-        go?.let { onDrivingAlert(DrivingAlert.Go(it)) }
-
-        // Señales de velocidad máxima y exceso.
-        if (driving.speedLimitEnabled) {
-            signRegion?.let { readSigns(it, letterbox.srcWidth, letterbox.srcHeight, timestampMs) }
-            speedLimit.config = driving.speedLimit
-            when (val e = speedLimit.update(speed, timestampMs)) {
-                is SpeedLimitEvent.Overspeed -> onDrivingAlert(DrivingAlert.Overspeed(e.limitKmh, e.speedKmh))
-                else -> Unit
-            }
-        } else if (speedLimit.currentLimit != null || signs.isNotEmpty()) {
-            speedLimit.reset()
-            signs = emptyList()
-        }
         val t3 = System.nanoTime()
 
-        result.alert?.let { alert ->
+        result?.alert?.let { alert ->
             alerts++
             onAlert(alert, result.assessments.firstOrNull { it.trackId == alert.trackId })
         }
@@ -189,14 +150,13 @@ class DetectionRunner(
         sumPre += (t1 - t0) / 1e6
         sumInf += (t2 - t1) / 1e6
         sumTotal += (t3 - t0) / 1e6
-        val byTrack = result.assessments.associateBy { it.trackId }
+        val byTrack = result?.assessments.orEmpty().associateBy { it.trackId }
         val objects = tracks.filter { it.missed == 0 }.map { t ->
             val a = byTrack[t.id]
             AiObject(
                 trackId = t.id, cls = t.cls, score = t.score, box = t.box,
                 inPath = a?.inPath ?: false, distanceM = a?.distanceM, ttcS = a?.ttcS,
-                danger = result.alert?.trackId == t.id,
-                lightColor = lightColors[t.id],
+                danger = result?.alert?.trackId == t.id,
             )
         }
         val windowMs = now - windowStartMs
@@ -205,8 +165,8 @@ class DetectionRunner(
             var n = s.copy(
                 phase = AiPhase.RUNNING,
                 message = null,
-                backend = model.backend,
-                maxFps = maxFps,
+                backend = model?.backend ?: "CPU (carril)",
+                maxFps = fpsCap,
                 framesAnalyzed = framesAnalyzed,
                 alerts = alerts,
                 frameWidth = letterbox.srcWidth,
@@ -214,9 +174,8 @@ class DetectionRunner(
                 objects = objects,
                 lane = config,
                 laneEstimate = lane,
-                speedLimitKmh = speedLimit.currentLimit,
-                signs = signs,
-                lastAlertAtMs = if (result.alert != null) System.currentTimeMillis() else s.lastAlertAtMs,
+                detectorLoaded = model != null,
+                lastAlertAtMs = if (result?.alert != null) System.currentTimeMillis() else s.lastAlertAtMs,
             )
             if (publishStats) {
                 n = n.copy(
@@ -224,7 +183,6 @@ class DetectionRunner(
                     preprocessMs = (sumPre / windowFrames).toFloat(),
                     inferenceMs = (sumInf / windowFrames).toFloat(),
                     totalMs = (sumTotal / windowFrames).toFloat(),
-                    signMs = if (signFrames > 0) (sumSign / signFrames).toFloat() else 0f,
                 )
             }
             n
@@ -233,62 +191,17 @@ class DetectionRunner(
             windowStartMs = now
             windowFrames = 0
             sumPre = 0.0; sumInf = 0.0; sumTotal = 0.0
-            sumSign = 0.0; signFrames = 0
         }
     }
 
-    /** Busca anillos rojos en la zona copiada, los clasifica y vota el límite vigente. */
-    private fun readSigns(region: RgbImage, frameW: Int, frameH: Int, timestampMs: Long) {
-        val classifier = ensureSignClassifier() ?: return
-        val t0 = System.nanoTime()
-        val found = ArrayList<AiSign>()
-        var best: SignReading? = null
-        for (ring in RingFinder.find(region)) {
-            val reading = runCatching { classifier.classify(RingFinder.cropInterior(region, ring, crop)) }.getOrNull() ?: continue
-            if (reading.kmh != null && (best == null || reading.probability > best.probability)) best = reading
-            // Caja en coordenadas normalizadas del cuadro completo.
-            val ox = (SIGN_LEFT * frameW).toInt()
-            val oy = (SIGN_TOP * frameH).toInt()
-            found += AiSign(
-                Box(
-                    (ox + ring.left).toFloat() / frameW, (oy + ring.top).toFloat() / frameH,
-                    (ox + ring.right).toFloat() / frameW, (oy + ring.bottom).toFloat() / frameH,
-                ),
-                reading.kmh, reading.probability,
-            )
-        }
-        signs = found
-        // Con anillos pero ninguno de velocidad, igual cuenta (limpia votos viejos).
-        speedLimit.observe(best?.kmh, best?.probability ?: 0f, timestampMs)
-        sumSign += (System.nanoTime() - t0) / 1e6
-        signFrames++
+    /** Sin aviso de choque, el modelo YOLO no se usa: liberarlo (memoria y GPU). */
+    private fun releaseDetector() {
+        if (detector == null) return
+        detector?.close()
+        detector = null
+        detectorPreference = null
+        tracker.clear()
     }
-
-    private fun ensureSignClassifier(): SpeedSignClassifier? {
-        signClassifier?.let { return it }
-        if (signUnavailable) return null
-        return try {
-            SpeedSignClassifier.create(context).also { signClassifier = it }
-        } catch (t: Throwable) {
-            Log.e(TAG, "Clasificador de señales no disponible", t)
-            signUnavailable = true
-            null
-        }
-    }
-
-    /** El semáforo que importa: el más grande, arriba y cerca del centro. */
-    private fun relevantLight(tracks: List<Track>, colors: Map<Int, LightColor>, c: CollisionConfig): LightObservation? =
-        tracks.filter {
-            it.missed == 0 && it.cls == DetectionClass.TRAFFIC_LIGHT &&
-                it.box.centerX in (c.laneCenterX - 0.3).toFloat()..(c.laneCenterX + 0.3).toFloat() &&
-                it.box.bottom < c.horizonY + 0.1
-        }.maxByOrNull { it.box.area }?.let { LightObservation(it.id, it.box, colors[it.id] ?: LightColor.UNKNOWN) }
-
-    /** El vehículo más cercano dentro de tu carril. */
-    private fun leadVehicle(assessments: List<TrackAssessment>): LeadObservation? =
-        assessments.filter { it.inPath && it.cls != DetectionClass.PERSON }
-            .maxByOrNull { it.box.bottom }
-            ?.let { LeadObservation(it.trackId, it.cls, it.box, it.distanceM) }
 
     private fun ensureDetector(): ObjectDetector? {
         val preference = backendPreference
@@ -327,7 +240,7 @@ class DetectionRunner(
     private fun idle(phase: AiPhase) {
         if (state.value.phase == phase) return
         tracker.clear()
-        state.update { it.copy(phase = phase, fps = 0f, objects = emptyList()) }
+        state.update { it.copy(phase = phase, fps = 0f, objects = emptyList(), laneEstimate = null, detectorLoaded = detector != null) }
     }
 
     /** Libera el modelo en su hilo y apaga el hilo. */
@@ -335,8 +248,6 @@ class DetectionRunner(
         executor.execute {
             detector?.close()
             detector = null
-            signClassifier?.close()
-            signClassifier = null
             state.update { AiState() }
         }
         executor.shutdown()
@@ -346,12 +257,12 @@ class DetectionRunner(
         private const val TAG = "DetectionRunner"
         const val DEFAULT_MAX_FPS = 12f
         const val THROTTLED_MAX_FPS = 5f
+        /** Solo carril: 5 cuadros/s alcanzan (el aviso pide 4 cuadros seguidos sobre la línea). */
+        const val LANE_MAX_FPS = 5f
+        /** Con calor, el carril baja a esto. */
+        const val LANE_THROTTLED_FPS = 2f
+        /** Empezar a mirar un poco antes de la velocidad del aviso, para tener líneas ya vistas. */
+        private const val LANE_ARM_MARGIN_KMH = 5.0
         private const val STALE_GAP_MS = 1_000L
-        private const val SIGN_EVERY_N_FRAMES = 2L
-        // Zona de búsqueda de señales (cuadro derecho): en Perú van a la derecha o arriba.
-        private const val SIGN_LEFT = 0.4f
-        private const val SIGN_TOP = 0.04f
-        private const val SIGN_RIGHT = 1f
-        private const val SIGN_BOTTOM = 0.66f
     }
 }

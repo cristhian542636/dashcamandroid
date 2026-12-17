@@ -24,12 +24,6 @@ object AlertTone {
     /** Salida de carril: dos tonos graves, distintos del de colisión. */
     val LANE: List<Beep> = listOf(Beep(700.0, 170, 80), Beep(700.0, 170, 0))
 
-    /** Semáforo en verde / el de adelante arrancó: "ding-dong" suave y ascendente. */
-    val GO: List<Beep> = listOf(Beep(660.0, 160, 40), Beep(990.0, 220, 0))
-
-    /** Exceso de velocidad: tres pitidos cortos medios. */
-    val OVERSPEED: List<Beep> = listOf(Beep(1_100.0, 90, 70), Beep(1_100.0, 90, 70), Beep(1_100.0, 90, 0))
-
     private const val RAMP_MS = 6
     private const val AMPLITUDE = 0.85
 

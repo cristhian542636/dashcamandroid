@@ -107,8 +107,6 @@ data class RecordUi(
     val heat: ThermalStatus,
     val keptText: String,
     val assistant: AssistantLook?,
-    val limitKmh: Int?,
-    val overLimit: Boolean,
     val banner: BannerUi?,
 )
 
@@ -189,23 +187,22 @@ fun RecordScreen(
         onTouch = { lastTouch = System.currentTimeMillis() },
         background = { CameraPreview(Modifier.fillMaxSize()) },
         debugOverlay = {
-            if (settings.debugOverlay && settings.aiEnabled && state.recording) DetectionOverlay(ai, Modifier.fillMaxSize())
+            if (settings.debugOverlay && settings.analysisNeeded && state.recording) DetectionOverlay(ai, Modifier.fillMaxSize())
         },
     )
 }
 
 private fun recordUi(state: RecorderState, ai: AiState, settings: Settings, now: Long): RecordUi {
-    val aiOn = settings.aiEnabled && state.recording
-    val assistant = if (!settings.aiEnabled) null else when {
-        !state.recording -> AssistantLook("Asistente listo", Muted, false)
-        ai.phase == AiPhase.RUNNING -> AssistantLook("Asistente activo", OkGreen, true)
-        ai.phase == AiPhase.LOADING -> AssistantLook("Asistente cargando…", Muted, false)
-        ai.phase == AiPhase.PAUSED_THERMAL -> AssistantLook("Asistente en pausa (calor)", LockAmber, false)
-        ai.phase == AiPhase.UNAVAILABLE -> AssistantLook("Asistente no disponible", RecordRed, false)
-        else -> AssistantLook("Asistente apagado", Muted, false)
+    val assistant = if (!settings.analysisNeeded) null else when {
+        !state.recording -> AssistantLook("Aviso de carril listo", Muted, false)
+        ai.phase == AiPhase.RUNNING -> AssistantLook("Vigilando el carril", OkGreen, true)
+        ai.phase == AiPhase.STANDBY -> AssistantLook("Carril: desde ${settings.laneMinSpeedKmh} km/h", Muted, false)
+        ai.phase == AiPhase.LOADING -> AssistantLook("Aviso cargando…", Muted, false)
+        ai.phase == AiPhase.PAUSED_THERMAL -> AssistantLook("Aviso en pausa (calor)", LockAmber, false)
+        ai.phase == AiPhase.UNAVAILABLE -> AssistantLook("Aviso no disponible", RecordRed, false)
+        else -> AssistantLook("Aviso de carril apagado", Muted, false)
     }
     val speed = if (state.gpsFix) state.speedKmh?.toInt() else null
-    val limit = ai.speedLimitKmh.takeIf { aiOn && settings.speedLimitEnabled }
     val banner = state.banner?.takeIf { now - it.atMillis < BANNER_MS }?.let { BannerUi(it.text, it.kind) }
     return RecordUi(
         recording = state.recording,
@@ -214,8 +211,6 @@ private fun recordUi(state: RecorderState, ai: AiState, settings: Settings, now:
         heat = state.thermalStatus,
         keptText = "Guarda ~${Friendly.hoursKept(settings.storageQuotaGb * 1024L * 1024 * 1024, bytesPerHour(settings))}",
         assistant = assistant,
-        limitKmh = limit,
-        overLimit = limit != null && speed != null && speed > limit + settings.overspeedToleranceKmh,
         banner = banner,
     )
 }
@@ -275,16 +270,9 @@ fun RecordContent(
             }
         }
 
-        // Velocidad grande y límite de la última señal.
-        Row(
-            Modifier.align(Alignment.CenterStart).padding(start = 20.dp, bottom = 40.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Speedometer(ui.speedKmh, ui.overLimit)
-            if (ui.limitKmh != null) {
-                Spacer(Modifier.width(16.dp))
-                SpeedLimitSign(ui.limitKmh, ui.overLimit)
-            }
+        // Velocidad grande (solo en pantalla: ya no se dibuja en el video).
+        Box(Modifier.align(Alignment.CenterStart).padding(start = 20.dp, bottom = 40.dp)) {
+            Speedometer(ui.speedKmh)
         }
 
         // Avisos: tarjeta grande arriba al centro.
@@ -336,7 +324,7 @@ private fun RecordingPill(recording: Boolean, elapsedMs: Long, modifier: Modifie
 
 /** Velocidad grande, animada; roja si te pasaste del límite. */
 @Composable
-private fun Speedometer(speedKmh: Int?, over: Boolean) {
+private fun Speedometer(speedKmh: Int?) {
     val shown by animateIntAsState(speedKmh ?: 0, label = "speed")
     Column(
         Modifier.clip(MaterialTheme.shapes.large).background(Color.Black.copy(alpha = 0.55f))
@@ -345,7 +333,7 @@ private fun Speedometer(speedKmh: Int?, over: Boolean) {
     ) {
         Text(
             if (speedKmh == null) "--" else "$shown",
-            color = if (over) RecordRed else Color.White,
+            color = Color.White,
             fontSize = 64.sp, fontWeight = FontWeight.Bold, lineHeight = 64.sp,
         )
         Text("km/h", color = Muted, style = MaterialTheme.typography.labelLarge)
@@ -435,26 +423,5 @@ private fun WindowBrightness(level: Float?) {
                 screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
             }
         }
-    }
-}
-
-/** Límite vigente como una señal R-30: círculo blanco, anillo rojo; fondo rojo si te pasaste. */
-@Composable
-fun SpeedLimitSign(kmh: Int, over: Boolean, modifier: Modifier = Modifier) {
-    val pulse = rememberInfiniteTransition(label = "over")
-    val s by pulse.animateFloat(1f, 1.08f, infiniteRepeatable(tween(400), RepeatMode.Reverse), label = "s")
-    Box(
-        modifier.size(84.dp)
-            .clip(CircleShape)
-            .background(if (over) RecordRed else Color.White)
-            .border(9.dp, if (over) Color.White else RecordRed, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            kmh.toString(),
-            color = if (over) Color.White else Color.Black,
-            fontWeight = FontWeight.Bold,
-            fontSize = (if (kmh >= 100) 26 else 32).sp * (if (over) s else 1f),
-        )
     }
 }

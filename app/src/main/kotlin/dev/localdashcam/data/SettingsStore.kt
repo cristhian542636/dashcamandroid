@@ -47,31 +47,31 @@ data class Settings(
     val storageQuotaGb: Int = 32,
     val overlayEnabled: Boolean = true,
     val autoStartOnOpen: Boolean = true,
-    val screenMode: ScreenMode = ScreenMode.NORMAL,
+    /** 0.4.1: por defecto la pantalla se atenúa sola (menos calor). */
+    val screenMode: ScreenMode = ScreenMode.DIM,
     val impactG: Float = 2.5f,
     val brakeG: Float = 0.6f,
     val brakeSustainMs: Int = 300,
     val brakeMinSpeedDropKmh: Float = 10f,
-    // Fase 2: IA
-    val aiEnabled: Boolean = true,
-    val collisionAlertEnabled: Boolean = true,
+    // IA. 0.4.1: el aviso de choque frontal queda apagado y en prueba (calienta);
+    // el de carril funciona sin la red neuronal.
+    val collisionAlertEnabled: Boolean = false,
     val ttcThresholdS: Float = 2.0f,
     val collisionMinSpeedKmh: Int = 15,
     val debugOverlay: Boolean = false,
     val laneCenterX: Float = 0.5f,
     val horizonY: Float = 0.45f,
     val aiBackend: AiBackend = AiBackend.AUTO,
-    // Fase 3: más avisos
+    // Aviso de salida de carril
     val laneDepartureEnabled: Boolean = true,
     val laneMinSpeedKmh: Int = 60,
-    val greenLightEnabled: Boolean = true,
-    val leadDepartureEnabled: Boolean = true,
-    val speedLimitEnabled: Boolean = true,
-    val overspeedToleranceKmh: Int = 5,
     /** Leer patentes en los clips de los eventos (después, nunca en vivo). */
     val platesEnabled: Boolean = true,
 ) {
     val videoProfile: VideoProfile get() = VideoProfile(resolution, 30)
+
+    /** Hace falta analizar la imagen solo si hay algún aviso de cámara encendido. */
+    val analysisNeeded: Boolean get() = laneDepartureEnabled || collisionAlertEnabled
 
     val storageConfig: StorageConfig
         get() = StorageConfig(quotaBytes = storageQuotaGb.toLong() * StorageConfig.GB)
@@ -99,6 +99,10 @@ private val Context.dataStore by preferencesDataStore(name = "settings")
 /** Ajustes del usuario (clave-valor) con DataStore. */
 class SettingsStore(private val context: Context) {
 
+    /**
+     * En 0.4.1 cambian de clave la pantalla y el choque frontal: así los teléfonos que ya
+     * tenían guardado "Encendida"/"activado" arrancan con los nuevos valores, más frescos.
+     */
     private object Keys {
         val resolution = stringPreferencesKey("resolution")
         val codec = stringPreferencesKey("codec")
@@ -107,14 +111,13 @@ class SettingsStore(private val context: Context) {
         val storageQuotaGb = intPreferencesKey("storage_quota_gb")
         val overlayEnabled = booleanPreferencesKey("overlay_enabled")
         val autoStartOnOpen = booleanPreferencesKey("auto_start_on_open")
-        val screenMode = stringPreferencesKey("screen_mode")
+        val screenMode = stringPreferencesKey("screen_mode_v041")
         val impactG = floatPreferencesKey("impact_g")
         val brakeG = floatPreferencesKey("brake_g")
         val brakeSustainMs = intPreferencesKey("brake_sustain_ms")
         val brakeMinSpeedDropKmh = floatPreferencesKey("brake_min_speed_drop_kmh")
         val wasRecording = booleanPreferencesKey("was_recording")
-        val aiEnabled = booleanPreferencesKey("ai_enabled")
-        val collisionAlertEnabled = booleanPreferencesKey("collision_alert_enabled")
+        val collisionAlertEnabled = booleanPreferencesKey("frontal_collision_test")
         val ttcThresholdS = floatPreferencesKey("ttc_threshold_s")
         val collisionMinSpeedKmh = intPreferencesKey("collision_min_speed_kmh")
         val debugOverlay = booleanPreferencesKey("debug_overlay")
@@ -123,10 +126,6 @@ class SettingsStore(private val context: Context) {
         val aiBackend = stringPreferencesKey("ai_backend")
         val laneDepartureEnabled = booleanPreferencesKey("lane_departure_enabled")
         val laneMinSpeedKmh = intPreferencesKey("lane_min_speed_kmh")
-        val greenLightEnabled = booleanPreferencesKey("green_light_enabled")
-        val leadDepartureEnabled = booleanPreferencesKey("lead_departure_enabled")
-        val speedLimitEnabled = booleanPreferencesKey("speed_limit_enabled")
-        val overspeedToleranceKmh = intPreferencesKey("overspeed_tolerance_kmh")
         val platesEnabled = booleanPreferencesKey("plates_enabled")
     }
 
@@ -149,7 +148,6 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.brakeG] = s.brakeG
             prefs[Keys.brakeSustainMs] = s.brakeSustainMs
             prefs[Keys.brakeMinSpeedDropKmh] = s.brakeMinSpeedDropKmh
-            prefs[Keys.aiEnabled] = s.aiEnabled
             prefs[Keys.collisionAlertEnabled] = s.collisionAlertEnabled
             prefs[Keys.ttcThresholdS] = s.ttcThresholdS
             prefs[Keys.collisionMinSpeedKmh] = s.collisionMinSpeedKmh
@@ -159,10 +157,6 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.aiBackend] = s.aiBackend.name
             prefs[Keys.laneDepartureEnabled] = s.laneDepartureEnabled
             prefs[Keys.laneMinSpeedKmh] = s.laneMinSpeedKmh
-            prefs[Keys.greenLightEnabled] = s.greenLightEnabled
-            prefs[Keys.leadDepartureEnabled] = s.leadDepartureEnabled
-            prefs[Keys.speedLimitEnabled] = s.speedLimitEnabled
-            prefs[Keys.overspeedToleranceKmh] = s.overspeedToleranceKmh
             prefs[Keys.platesEnabled] = s.platesEnabled
         }
     }
@@ -189,7 +183,6 @@ class SettingsStore(private val context: Context) {
             brakeG = this[Keys.brakeG] ?: d.brakeG,
             brakeSustainMs = this[Keys.brakeSustainMs] ?: d.brakeSustainMs,
             brakeMinSpeedDropKmh = this[Keys.brakeMinSpeedDropKmh] ?: d.brakeMinSpeedDropKmh,
-            aiEnabled = this[Keys.aiEnabled] ?: d.aiEnabled,
             collisionAlertEnabled = this[Keys.collisionAlertEnabled] ?: d.collisionAlertEnabled,
             ttcThresholdS = this[Keys.ttcThresholdS] ?: d.ttcThresholdS,
             collisionMinSpeedKmh = this[Keys.collisionMinSpeedKmh] ?: d.collisionMinSpeedKmh,
@@ -199,10 +192,6 @@ class SettingsStore(private val context: Context) {
             aiBackend = enumOr(this[Keys.aiBackend], d.aiBackend),
             laneDepartureEnabled = this[Keys.laneDepartureEnabled] ?: d.laneDepartureEnabled,
             laneMinSpeedKmh = this[Keys.laneMinSpeedKmh] ?: d.laneMinSpeedKmh,
-            greenLightEnabled = this[Keys.greenLightEnabled] ?: d.greenLightEnabled,
-            leadDepartureEnabled = this[Keys.leadDepartureEnabled] ?: d.leadDepartureEnabled,
-            speedLimitEnabled = this[Keys.speedLimitEnabled] ?: d.speedLimitEnabled,
-            overspeedToleranceKmh = this[Keys.overspeedToleranceKmh] ?: d.overspeedToleranceKmh,
             platesEnabled = this[Keys.platesEnabled] ?: d.platesEnabled,
         )
     }

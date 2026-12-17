@@ -13,10 +13,7 @@ import dev.localdashcam.ai.DetectionRunner
 import dev.localdashcam.ai.DrivingAlert
 import dev.localdashcam.ai.DrivingAlertsConfig
 import dev.localdashcam.core.alert.AlertTone
-import dev.localdashcam.core.events.StopAndGoAlert
-import dev.localdashcam.core.events.StopAndGoConfig
 import dev.localdashcam.core.lane.LaneDepartureConfig
-import dev.localdashcam.core.speedlimit.SpeedLimitConfig
 import dev.localdashcam.core.lane.LaneSide
 import dev.localdashcam.alert.AlertPlayer
 import dev.localdashcam.app
@@ -51,7 +48,6 @@ import dev.localdashcam.sensors.LocationTracker
 import dev.localdashcam.sensors.ThermalMonitor
 import dev.localdashcam.storage.LoopCleaner
 import dev.localdashcam.util.Permissions
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -187,8 +183,8 @@ class RecordingService : LifecycleService() {
             thermalMonitor.start()
             applyAiThermal(governor.update(thermalMonitor.status.value, SystemClock.elapsedRealtime()))
             applyAiSettings()
-            if (settings.aiEnabled && settings.collisionAlertEnabled && alertPlayer.isMuted) {
-                hub.banner("El volumen multimedia está en 0: el aviso de colisión no se escuchará", BannerKind.WARNING)
+            if (settings.analysisNeeded && alertPlayer.isMuted) {
+                hub.banner("El volumen multimedia está en 0: los avisos no se escucharán", BannerKind.WARNING)
             }
             app.settings.setWasRecording(true)
             markInterruptedSegments()
@@ -292,8 +288,8 @@ class RecordingService : LifecycleService() {
                     bound = it
                     horizontalFovDeg = it.horizontalFovDeg
                     applyAiSettings()
-                    if (settings.aiEnabled && !it.analysis) {
-                        hub.banner("La cámara no admite IA junto con esta calidad de video: IA desactivada", BannerKind.WARNING)
+                    if (settings.analysisNeeded && !it.analysis) {
+                        hub.banner("La cámara no admite el aviso de carril junto con esta calidad de video: aviso desactivado", BannerKind.WARNING)
                     }
                 }
             } else current
@@ -338,7 +334,7 @@ class RecordingService : LifecycleService() {
         bitrateMbps = settings.bitrateMbps,
         overlay = settings.overlayEnabled,
         targetRotation = hub.targetRotation.value,
-        analysis = settings.aiEnabled,
+        analysis = settings.analysisNeeded,
     )
 
     /** Calidad elegida por el usuario, reducida si hay un aviso térmico vigente. */
@@ -347,28 +343,24 @@ class RecordingService : LifecycleService() {
     private fun affectsCapture(old: Settings, new: Settings): Boolean =
         old.resolution != new.resolution || old.codec != new.codec ||
             old.bitrateMbps != new.bitrateMbps || old.overlayEnabled != new.overlayEnabled ||
-            old.aiEnabled != new.aiEnabled
+            old.analysisNeeded != new.analysisNeeded
 
     // ---------------------------------------------------------------- IA
 
     /** Ajustes de la IA que se aplican al instante (sin esperar al próximo segmento). */
     private fun applyAiSettings() {
-        detection.enabled = settings.aiEnabled && loop.isRunning && bound?.analysis != false
+        detection.enabled = settings.analysisNeeded && loop.isRunning && bound?.analysis != false
         detection.backendPreference = settings.aiBackend
         detection.collisionConfig = settings.collisionConfig(horizontalFovDeg)
         detection.drivingConfig = DrivingAlertsConfig(
             laneEnabled = settings.laneDepartureEnabled,
             lane = LaneDepartureConfig(minSpeedKmh = settings.laneMinSpeedKmh.toDouble()),
-            stopAndGo = StopAndGoConfig(
-                greenLightEnabled = settings.greenLightEnabled,
-                leadDepartureEnabled = settings.leadDepartureEnabled,
-            ),
-            speedLimitEnabled = settings.speedLimitEnabled,
-            speedLimit = SpeedLimitConfig(toleranceKmh = settings.overspeedToleranceKmh),
+            collisionEnabled = settings.collisionAlertEnabled,
         )
+        lastThermal?.let { applyAiThermal(it) }
     }
 
-    /** Avisos de la Fase 3: suenan, quedan como evento (sin proteger clips) y se muestran. */
+    /** Aviso de carril: suena, queda como evento (sin proteger clips) y se muestra. */
     private suspend fun onDrivingAlert(alert: DrivingAlert) {
         if (!loop.isRunning) return
         when (alert) {
@@ -378,27 +370,6 @@ class RecordingService : LifecycleService() {
                 val side = if (alert.side == LaneSide.LEFT) "izquierda" else "derecha"
                 logEvent(EVENT_LANE_DEPARTURE, null, "Saliendo del carril hacia la $side")
                 hub.banner("Te estás saliendo del carril (hacia la $side)", BannerKind.WARNING)
-            }
-            is DrivingAlert.Go -> when (alert.kind) {
-                StopAndGoAlert.GREEN_LIGHT -> {
-                    if (!settings.greenLightEnabled) return
-                    alertPlayer.play(AlertTone.GO)
-                    logEvent(EVENT_GREEN_LIGHT, null, null)
-                    hub.banner("El semáforo cambió a verde", BannerKind.INFO)
-                }
-                StopAndGoAlert.LEAD_DEPARTED -> {
-                    if (!settings.leadDepartureEnabled) return
-                    alertPlayer.play(AlertTone.GO)
-                    logEvent(EVENT_LEAD_DEPARTED, null, null)
-                    hub.banner("El auto de adelante ya avanzó", BannerKind.INFO)
-                }
-            }
-            is DrivingAlert.Overspeed -> {
-                if (!settings.speedLimitEnabled) return
-                alertPlayer.play(AlertTone.OVERSPEED)
-                val speed = alert.speedKmh.roundToInt()
-                logEvent(EVENT_OVERSPEED, alert.limitKmh.toDouble(), "$speed km/h con límite de ${alert.limitKmh} km/h")
-                hub.banner("Exceso de velocidad: límite ${alert.limitKmh} km/h", BannerKind.WARNING)
             }
         }
     }
@@ -425,9 +396,17 @@ class RecordingService : LifecycleService() {
 
     /** Aviso térmico: la IA es lo primero que se recorta, antes que el video. */
     private fun applyAiThermal(decision: ThermalDecision) {
+        lastThermal = decision
         detection.thermalPaused = !decision.aiAllowed
-        detection.maxFps = if (decision.aiThrottled) DetectionRunner.THROTTLED_MAX_FPS else DetectionRunner.DEFAULT_MAX_FPS
+        detection.maxFps = when {
+            !decision.aiThrottled -> DetectionRunner.DEFAULT_MAX_FPS
+            settings.collisionAlertEnabled -> DetectionRunner.THROTTLED_MAX_FPS
+            else -> DetectionRunner.LANE_THROTTLED_FPS
+        }
     }
+
+    /** Última decisión térmica, para reaplicarla si cambian los ajustes de la IA. */
+    private var lastThermal: ThermalDecision? = null
 
     /**
      * Aviso de colisión frontal: suena por el auto (o el celular), queda registrado con hora,
@@ -732,9 +711,6 @@ class RecordingService : LifecycleService() {
         const val EVENT_MANUAL_LOCK = "MANUAL_LOCK"
         const val EVENT_FORWARD_COLLISION = "FORWARD_COLLISION"
         const val EVENT_LANE_DEPARTURE = "LANE_DEPARTURE"
-        const val EVENT_GREEN_LIGHT = "GREEN_LIGHT"
-        const val EVENT_LEAD_DEPARTED = "LEAD_DEPARTED"
-        const val EVENT_OVERSPEED = "OVERSPEED"
         private const val THERMAL_LOG_RETENTION_MS = 30L * 24 * 60 * 60 * 1000
         private const val WAKE_LOCK_MAX_MS = 12 * 60 * 60 * 1000L
 

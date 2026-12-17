@@ -2,7 +2,7 @@ package dev.localdashcam.core.detection
 
 /**
  * Vista de solo lectura sobre la entrada del modelo (RGB planar 0..1 con letterbox), para
- * que los avisos clásicos (carril, color del semáforo) reutilicen la imagen ya preparada.
+ * que el aviso de carril (clásico, sin red neuronal) reutilice la imagen ya preparada.
  * Las coordenadas normalizadas (0..1) son las del cuadro derecho, igual que las cajas.
  */
 class PlanarFrame(val data: FloatArray, val width: Int, val height: Int, val letterbox: Letterbox) {

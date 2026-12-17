@@ -22,7 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.filled.CarCrash
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -142,7 +142,7 @@ fun TripsContent(
                 StatTile(Friendly.km(inPeriod.sumOf { it.distanceM }), "en ${inPeriod.size} ${if (inPeriod.size == 1) "viaje" else "viajes"}", Icons.Filled.Route, Modifier.fillMaxWidth())
                 StatTile(Friendly.duration(inPeriod.sumOf { it.movingMs }), "en movimiento", Icons.Filled.Schedule, Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatTile("${ev.count { it == "OVERSPEED" }}", "excesos", Icons.Filled.Speed, Modifier.weight(1f), tint = WarnYellow)
+                    StatTile("${ev.count { it == "LANE_DEPARTURE" }}", "salidas de carril", Icons.Filled.SwapHoriz, Modifier.weight(1f), tint = WarnYellow)
                     StatTile("${ev.count { it == "HARD_BRAKE" }}", "frenadas", Icons.AutoMirrored.Filled.TrendingDown, Modifier.weight(1f), tint = EventLook.color("HARD_BRAKE"))
                 }
                 StatTile("${ev.count { it == "IMPACT" }}", "golpes", Icons.Filled.CarCrash, Modifier.fillMaxWidth(), tint = RecordRed)

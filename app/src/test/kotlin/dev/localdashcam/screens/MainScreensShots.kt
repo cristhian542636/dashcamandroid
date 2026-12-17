@@ -39,9 +39,7 @@ class MainScreensShots {
         speedKmh = 47,
         heat = ThermalStatus.NONE,
         keptText = "Guarda ~9 h",
-        assistant = AssistantLook("Asistente activo", OkGreen, true),
-        limitKmh = 60,
-        overLimit = false,
+        assistant = AssistantLook("Vigilando el carril", OkGreen, true),
         banner = null,
     )
 
@@ -57,19 +55,19 @@ class MainScreensShots {
 
     @Test fun record_idle() = record(
         "02_lista",
-        recording.copy(recording = false, elapsedMs = 0, speedKmh = null, limitKmh = null, assistant = AssistantLook("Asistente listo", Muted, false)),
+        recording.copy(recording = false, elapsedMs = 0, speedKmh = null, assistant = AssistantLook("Aviso de carril listo", Muted, false)),
     )
 
-    @Test fun record_overspeed() = record(
-        "03_exceso",
-        recording.copy(speedKmh = 72, overLimit = true, heat = ThermalStatus.MODERATE, banner = BannerUi("Vas a 72 km/h, el límite es 60", BannerKind.WARNING)),
+    @Test fun record_lane() = record(
+        "03_carril",
+        recording.copy(speedKmh = 84, heat = ThermalStatus.MODERATE, banner = BannerUi("Te estás saliendo del carril (hacia la derecha)", BannerKind.WARNING)),
     )
 
     @Test fun record_protected() = record(
         "04_protegido",
         recording.copy(
             banner = BannerUi("Video protegido: no se borrará", BannerKind.LOCK),
-            assistant = AssistantLook("Asistente en pausa (calor)", LockAmber, false), heat = ThermalStatus.SEVERE,
+            assistant = AssistantLook("Aviso en pausa (calor)", LockAmber, false), heat = ThermalStatus.SEVERE,
         ),
     )
 

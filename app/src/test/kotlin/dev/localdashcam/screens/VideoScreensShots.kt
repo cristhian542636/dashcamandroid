@@ -32,7 +32,7 @@ class VideoScreensShots {
 
     private val clips = listOf(
         clip(1, now - 20 * min),
-        clip(2, now - 23 * min, events = listOf("HARD_BRAKE", "OVERSPEED"), plates = true),
+        clip(2, now - 23 * min, events = listOf("HARD_BRAKE", "LANE_DEPARTURE"), plates = true),
         clip(3, now - 26 * min, locked = true, events = listOf("IMPACT")),
         clip(4, now - day - 50 * min, events = listOf("LANE_DEPARTURE")),
         clip(5, now - day - 53 * min),

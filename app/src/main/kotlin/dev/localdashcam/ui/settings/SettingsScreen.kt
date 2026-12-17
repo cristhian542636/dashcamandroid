@@ -18,18 +18,12 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.CarCrash
-import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.SdStorage
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SwapHoriz
-import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.Traffic
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -141,7 +135,7 @@ fun SettingsContent(
                 QuotaCard(s, storage) { gb -> update { it.copy(storageQuotaGb = gb) } }
                 SettingSwitch(Icons.Filled.Mic, "Grabar sonido", "Se oye lo que pasa dentro del auto.", s.recordAudio, { v -> update { it.copy(recordAudio = v) } })
                 SettingSwitch(
-                    Icons.Filled.Subtitles, "Fecha, hora y velocidad en el video", "Útil como prueba en un reclamo.",
+                    Icons.Filled.Subtitles, "Fecha y hora en el video", "Útil como prueba en un reclamo. La velocidad queda en el informe PDF.",
                     s.overlayEnabled, { v -> update { it.copy(overlayEnabled = v) } },
                 )
                 SettingSwitch(
@@ -159,44 +153,10 @@ fun SettingsContent(
 
                 SectionTitle("Avisos al manejar", "Suenan por los parlantes del auto (Bluetooth) o del teléfono. Toca «Escuchar» para oír cada uno.")
                 SettingSwitch(
-                    Icons.Filled.Visibility, "Asistente de manejo",
-                    "Mira la calle con la cámara para avisarte. Funciona sin internet.",
-                    s.aiEnabled, { v -> update { it.copy(aiEnabled = v) } },
-                )
-                SettingSwitch(
-                    Icons.Filled.Warning, "Choque adelante", "Si el auto de adelante se acerca muy rápido.",
-                    s.collisionAlertEnabled, { v -> update { it.copy(collisionAlertEnabled = v) } },
-                    enabled = s.aiEnabled, onListen = { onListen(AlertTone.COLLISION) },
-                )
-                if (s.aiEnabled && s.collisionAlertEnabled) {
-                    LevelChoice(
-                        "¿Cuándo avisar del choque?",
-                        "«Antes» te da más tiempo, pero en el tráfico puede sonar más seguido.",
-                        SettingsPresets.Timing.entries.map { it to it.label },
-                        SettingsPresets.timing(s),
-                        { t -> update { SettingsPresets.apply(t, it) } },
-                        icon = Icons.Filled.Timer,
-                    )
-                }
-                SettingSwitch(
-                    Icons.Filled.Speed, "Exceso de velocidad", "Lee las señales de límite y avisa si te pasas.",
-                    s.speedLimitEnabled, { v -> update { it.copy(speedLimitEnabled = v) } },
-                    enabled = s.aiEnabled, onListen = { onListen(AlertTone.OVERSPEED) },
-                )
-                SettingSwitch(
-                    Icons.Filled.SwapHoriz, "Salida de carril", "En vías rápidas, si te sales del carril. Puede sonar al cambiar de carril.",
+                    Icons.Filled.SwapHoriz, "Salida de carril",
+                    "Desde ${s.laneMinSpeedKmh} km/h, si te sales del carril sin querer. Puede sonar al cambiar de carril.",
                     s.laneDepartureEnabled, { v -> update { it.copy(laneDepartureEnabled = v) } },
-                    enabled = s.aiEnabled, onListen = { onListen(AlertTone.LANE) },
-                )
-                SettingSwitch(
-                    Icons.Filled.Traffic, "Semáforo en verde", "Si cambió a verde y sigues detenido.",
-                    s.greenLightEnabled, { v -> update { it.copy(greenLightEnabled = v) } },
-                    enabled = s.aiEnabled, onListen = { onListen(AlertTone.GO) },
-                )
-                SettingSwitch(
-                    Icons.Filled.DirectionsCar, "El auto de adelante avanzó", "Si arrancó y tú sigues detenido.",
-                    s.leadDepartureEnabled, { v -> update { it.copy(leadDepartureEnabled = v) } },
-                    enabled = s.aiEnabled, onListen = { onListen(AlertTone.GO) },
+                    onListen = { onListen(AlertTone.LANE) },
                 )
 
                 SectionTitle("Golpes y patentes")
@@ -319,24 +279,25 @@ private fun AdvancedSettings(
     }) { Text("Restablecer umbrales") }
 
     HorizontalDivider()
-    Section("Asistente (IA)")
-    SliderRow(
-        { "Avisar si el choque sería en menos de ${fmt(it)} s" },
-        s.ttcThresholdS, 1.0f..3.5f, steps = 24,
-    ) { v -> update { it.copy(ttcThresholdS = round1(v)) } }
-    SliderRow(
-        { "Aviso de choque solo yendo a más de ${(it / 5).toInt() * 5} km/h" },
-        s.collisionMinSpeedKmh.toFloat(), 0f..60f, steps = 11,
-    ) { v -> update { it.copy(collisionMinSpeedKmh = (v / 5).toInt() * 5) } }
+    Section("Asistente")
     SliderRow(
         { "Salida de carril solo sobre ${(it / 10).toInt() * 10} km/h" },
         s.laneMinSpeedKmh.toFloat(), 40f..100f, steps = 5,
     ) { v -> update { it.copy(laneMinSpeedKmh = (v / 10).toInt() * 10) } }
-    SliderRow(
-        { "Avisar exceso a partir de +${it.toInt()} km/h sobre el límite" },
-        s.overspeedToleranceKmh.toFloat(), 0f..15f, steps = 14,
-    ) { v -> update { it.copy(overspeedToleranceKmh = v.toInt()) } }
-    OutlinedButton(onClick = { onListen(AlertTone.COLLISION) }) { Text("Probar sonido del aviso de choque") }
+    SwitchRow("Aviso de choque frontal (en prueba: calienta más el celular)", s.collisionAlertEnabled) { v ->
+        update { it.copy(collisionAlertEnabled = v) }
+    }
+    if (s.collisionAlertEnabled) {
+        SliderRow(
+            { "Avisar si el choque sería en menos de ${fmt(it)} s" },
+            s.ttcThresholdS, 1.0f..3.5f, steps = 24,
+        ) { v -> update { it.copy(ttcThresholdS = round1(v)) } }
+        SliderRow(
+            { "Aviso de choque solo yendo a más de ${(it / 5).toInt() * 5} km/h" },
+            s.collisionMinSpeedKmh.toFloat(), 0f..60f, steps = 11,
+        ) { v -> update { it.copy(collisionMinSpeedKmh = (v / 5).toInt() * 5) } }
+        OutlinedButton(onClick = { onListen(AlertTone.COLLISION) }) { Text("Probar sonido del aviso de choque") }
+    }
 
     SwitchRow("Modo depuración: cajas y carril sobre la cámara", s.debugOverlay) { v ->
         update { it.copy(debugOverlay = v) }
@@ -356,17 +317,17 @@ private fun AdvancedSettings(
         update { it.copy(aiBackend = b) }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = onPerformance) { Text("Rendimiento de la IA") }
+        OutlinedButton(onClick = onPerformance) { Text("Rendimiento del asistente") }
         OutlinedButton(onClick = {
             val d = Settings()
             update {
                 it.copy(
                     ttcThresholdS = d.ttcThresholdS, collisionMinSpeedKmh = d.collisionMinSpeedKmh,
                     laneCenterX = d.laneCenterX, horizonY = d.horizonY, aiBackend = d.aiBackend,
-                    laneMinSpeedKmh = d.laneMinSpeedKmh, overspeedToleranceKmh = d.overspeedToleranceKmh,
+                    laneMinSpeedKmh = d.laneMinSpeedKmh,
                 )
             }
-        }) { Text("Restablecer IA") }
+        }) { Text("Restablecer asistente") }
     }
 
     HorizontalDivider()

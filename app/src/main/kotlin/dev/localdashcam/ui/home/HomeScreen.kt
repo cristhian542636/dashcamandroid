@@ -27,7 +27,7 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
@@ -85,7 +85,7 @@ data class LastTripUi(
     val route: List<GeoPoint>,
 )
 
-data class WeekUi(val km: String, val driving: String, val trips: Int, val overspeeds: Int, val brakes: Int, val impacts: Int)
+data class WeekUi(val km: String, val driving: String, val trips: Int, val laneDepartures: Int, val brakes: Int, val impacts: Int)
 
 data class RecentEventUi(val eventId: Long, val segmentId: Long, val type: String, val whenText: String, val thumbPath: String?)
 
@@ -145,7 +145,7 @@ fun HomeScreen(
             km = Friendly.km(weekTrips.sumOf { it.trip.distanceM }),
             driving = Friendly.duration(weekTrips.sumOf { it.trip.movingMs }),
             trips = weekTrips.size,
-            overspeeds = weekEvents.count { it.type == "OVERSPEED" },
+            laneDepartures = weekEvents.count { it.type == "LANE_DEPARTURE" },
             brakes = weekEvents.count { it.type == "HARD_BRAKE" },
             impacts = weekEvents.count { it.type == "IMPACT" },
         ),
@@ -205,11 +205,11 @@ fun HomeContent(
                 StatTile(ui.week.driving, "manejando", Icons.Filled.Schedule, Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatTile("${ui.week.overspeeds}", "excesos", Icons.Filled.Speed, Modifier.weight(1f), tint = WarnYellow)
+                StatTile("${ui.week.laneDepartures}", "salidas de carril", Icons.Filled.SwapHoriz, Modifier.weight(1f), tint = WarnYellow)
                 StatTile("${ui.week.brakes}", "frenadas", Icons.AutoMirrored.Filled.TrendingDown, Modifier.weight(1f), tint = EventLook.color("HARD_BRAKE"))
                 StatTile("${ui.week.impacts}", "golpes", Icons.Filled.CarCrash, Modifier.weight(1f), tint = RecordRed)
             }
-            if (ui.week.trips > 0 && ui.week.overspeeds + ui.week.brakes + ui.week.impacts == 0) {
+            if (ui.week.trips > 0 && ui.week.laneDepartures + ui.week.brakes + ui.week.impacts == 0) {
                 Text("¡Semana tranquila! Sin sustos en ${ui.week.trips} ${if (ui.week.trips == 1) "viaje" else "viajes"}.", color = Muted)
             }
         }

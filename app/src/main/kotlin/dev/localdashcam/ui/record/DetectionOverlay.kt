@@ -18,7 +18,6 @@ import androidx.compose.ui.unit.sp
 import dev.localdashcam.ai.AiObject
 import dev.localdashcam.ai.AiState
 import dev.localdashcam.core.detection.DetectionClass
-import dev.localdashcam.core.detection.LightColor
 import dev.localdashcam.core.detection.ForwardCollisionEstimator
 import java.util.Locale
 
@@ -71,17 +70,6 @@ fun DetectionOverlay(ai: AiState, modifier: Modifier = Modifier) {
             }
         }
 
-        // Anillos rojos encontrados y lo que leyó el clasificador.
-        for (sgn in ai.signs) {
-            val r = Rect(x(sgn.box.left), y(sgn.box.top), x(sgn.box.right), y(sgn.box.bottom))
-            drawRect(SIGN, r.topLeft, r.size, style = Stroke(width = 3f))
-            val text = (sgn.kmh?.toString() ?: "no") + String.format(Locale.getDefault(), " %.0f%%", sgn.probability * 100)
-            val layout = measurer.measure(text, labelStyle)
-            val ly = (r.bottom).coerceAtMost(content.bottom - layout.size.height)
-            drawRect(SIGN, Offset(r.left, ly), Size(layout.size.width + 8f, layout.size.height.toFloat()))
-            drawText(layout, topLeft = Offset(r.left + 4f, ly))
-        }
-
         for (o in ai.objects) {
             val color = colorFor(o)
             val r = Rect(x(o.box.left), y(o.box.top), x(o.box.right), y(o.box.bottom))
@@ -100,7 +88,6 @@ private val DANGER = Color(0xFFFF1744)
 private val IN_PATH = Color(0xFFFFC400)
 private val OTHER = Color(0xFF40C4FF)
 private val LIGHT = Color(0xFFE040FB)
-private val SIGN = Color(0xFFFFFFFF)
 
 private fun colorFor(o: AiObject): Color = when {
     o.danger -> DANGER
@@ -113,12 +100,6 @@ private fun label(o: AiObject): String = buildString {
     append(o.cls.label)
     o.distanceM?.let { append(String.format(Locale.getDefault(), " %.0f m", it)) }
     o.ttcS?.let { if (it < 10) append(String.format(Locale.getDefault(), " · %.1f s", it)) }
-    when (o.lightColor) {
-        LightColor.RED -> append(" rojo")
-        LightColor.YELLOW -> append(" ámbar")
-        LightColor.GREEN -> append(" verde")
-        else -> {}
-    }
 }
 
 /** Rectángulo que ocupa un contenido de cierto aspecto encajado (FIT_CENTER) en [container]. */

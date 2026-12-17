@@ -67,9 +67,9 @@ class CameraPipeline(
     val preview: Preview = Preview.Builder().build()
 
     /**
-     * Cuadros de 1280x720 para la IA (las señales de tránsito lejanas miden pocos píxeles;
-     * YOLO igual trabaja a 640x384). Si la combinación con el video no lo permite, CameraX
-     * elige el tamaño menor más cercano. Descarta los cuadros viejos si la IA va lenta
+     * Cuadros de 640x360 para la IA: es lo que usan el carril y YOLO (640x384), así la cámara
+     * no produce ni copia una imagen más grande de lo necesario (menos calor). Si la
+     * combinación con el video no lo permite, CameraX elige el tamaño menor más cercano. Descarta los cuadros viejos si la IA va lenta
      * (KEEP_ONLY_LATEST), así que nunca frena la grabación.
      */
     val analysis: ImageAnalysis = ImageAnalysis.Builder()
@@ -79,7 +79,7 @@ class CameraPipeline(
             ResolutionSelector.Builder()
                 .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
                 .setResolutionStrategy(
-                    ResolutionStrategy(Size(1280, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
+                    ResolutionStrategy(Size(640, 360), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
                 )
                 .build(),
         )
