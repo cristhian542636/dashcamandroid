@@ -26,9 +26,11 @@ object TelemetryFormat {
     fun coordinates(lat: Double?, lon: Double?): String? =
         if (lat == null || lon == null) null else String.format(Locale.ROOT, "%.5f, %.5f", lat, lon)
 
-    /** Línea que se dibuja sobre el video: "2026-12-13 20:31:05  45 km/h". */
-    fun overlayLine(timestampMs: Long, speedKmh: Float?, zone: ZoneId = ZoneId.systemDefault()): String =
-        "${dateTime(timestampMs, zone)}  ${speed(speedKmh)}"
+    /**
+     * Línea que se dibuja sobre el video: solo fecha y hora, "2026-12-13 20:31:05".
+     * La velocidad queda en el GPS guardado (informe PDF y subtítulos), no en la imagen.
+     */
+    fun overlayLine(timestampMs: Long, zone: ZoneId = ZoneId.systemDefault()): String = dateTime(timestampMs, zone)
 
     /** hh:mm:ss,mmm para SRT. */
     fun srtTime(offsetMs: Long): String {

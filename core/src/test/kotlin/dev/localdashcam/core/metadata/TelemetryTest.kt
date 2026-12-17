@@ -11,8 +11,8 @@ class TelemetryTest {
 
     @Test
     fun `formatea la linea de superposicion`() {
-        assertEquals("2025-12-13 04:26:40  46 km/h", TelemetryFormat.overlayLine(t0, 45.6f, utc))
-        assertEquals("2025-12-13 04:26:40  -- km/h", TelemetryFormat.overlayLine(t0, null, utc))
+        // Solo fecha y hora: la velocidad ya no se dibuja sobre el video.
+        assertEquals("2025-12-13 04:26:40", TelemetryFormat.overlayLine(t0, utc))
     }
 
     @Test

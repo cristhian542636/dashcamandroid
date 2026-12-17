@@ -13,8 +13,8 @@ import androidx.camera.effects.OverlayEffect
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Dibuja fecha, hora y velocidad dentro del video grabado (no en la vista previa,
- * donde la interfaz ya muestra esos datos). Usa OverlayEffect de CameraX: el texto
+ * Dibuja fecha y hora dentro del video grabado (no en la vista previa,
+ * donde la interfaz ya las muestra). Usa OverlayEffect de CameraX: el texto
  * queda "quemado" en el MP4 y se ve en cualquier reproductor.
  */
 class OverlayRenderer {

@@ -680,7 +680,7 @@ class RecordingService : LifecycleService() {
         val fresh = locationTracker.fresh()
         val speed = LocationTracker.speedKmh(fresh)
         if (fresh == null) hub.update { it.copy(gpsFix = false, speedKmh = null) }
-        overlay.text.set(TelemetryFormat.overlayLine(System.currentTimeMillis(), speed))
+        overlay.text.set(TelemetryFormat.overlayLine(System.currentTimeMillis()))
         if (n % 30 == 0) logThermalSample()
         if (n % 60 == 30 && loop.isRunning) lifecycleScope.launch(tripDispatcher) { runCatching { trips.save() } }
 
