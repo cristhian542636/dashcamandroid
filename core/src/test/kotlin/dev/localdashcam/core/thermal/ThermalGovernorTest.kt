@@ -37,19 +37,58 @@ class ThermalGovernorTest {
     }
 
     @Test
-    fun `emergency detiene la grabacion y la IA`() {
-        val g = ThermalGovernor(VideoProfile.FHD30)
+    fun `emergency no detiene - graba en la calidad mas baja`() {
+        val g = ThermalGovernor(VideoProfile.UHD30)
         val d = g.update(ThermalStatus.EMERGENCY, 0)
-        assertTrue(d.stopRecording)
+        assertFalse(d.stopRecording)
         assertFalse(d.aiAllowed)
+        assertEquals(VideoProfile.HD24, d.profile)
+        assertEquals(3, d.stepsDown)
     }
 
     @Test
-    fun `la IA se modera desde moderate y se pausa en critical`() {
+    fun `solo shutdown cierra la grabacion`() {
         val g = ThermalGovernor(VideoProfile.FHD30)
-        g.update(ThermalStatus.LIGHT, 0).let { assertTrue(it.aiAllowed); assertFalse(it.aiThrottled) }
-        g.update(ThermalStatus.MODERATE, 0).let { assertTrue(it.aiAllowed); assertTrue(it.aiThrottled) }
-        assertFalse(g.update(ThermalStatus.CRITICAL, 0).aiAllowed)
+        assertTrue(g.update(ThermalStatus.SHUTDOWN, 0).stopRecording)
+    }
+
+    @Test
+    fun `etapas - light atenua y modera, moderate pausa el carril`() {
+        val g = ThermalGovernor(VideoProfile.FHD30)
+        g.update(ThermalStatus.NONE, 0).let {
+            assertFalse(it.forceDim); assertFalse(it.aiThrottled); assertTrue(it.aiAllowed)
+        }
+        g.update(ThermalStatus.LIGHT, 0).let {
+            assertTrue(it.forceDim); assertTrue(it.aiThrottled); assertTrue(it.aiAllowed)
+            assertEquals(VideoProfile.FHD30, it.profile)
+        }
+        g.update(ThermalStatus.MODERATE, 0).let {
+            assertTrue(it.forceDim); assertFalse(it.aiAllowed)
+            assertEquals(VideoProfile.FHD30, it.profile)
+        }
+    }
+
+    @Test
+    fun `el margen termico adelanta las etapas 1 y 2 pero no baja el video`() {
+        val g = ThermalGovernor(VideoProfile.FHD30)
+        g.update(ThermalStatus.NONE, 0, headroom = 0.5f).let { assertFalse(it.forceDim) }
+        g.update(ThermalStatus.NONE, 0, headroom = 0.8f).let {
+            assertEquals(ThermalStatus.LIGHT, it.effective); assertTrue(it.forceDim); assertTrue(it.aiAllowed)
+        }
+        g.update(ThermalStatus.NONE, 0, headroom = 1.4f).let {
+            assertEquals(ThermalStatus.MODERATE, it.effective); assertFalse(it.aiAllowed)
+            assertEquals(VideoProfile.FHD30, it.profile)
+        }
+        g.update(ThermalStatus.NONE, 0, headroom = Float.NaN).let { assertEquals(ThermalStatus.NONE, it.effective) }
+    }
+
+    @Test
+    fun `recupera desde la calidad mas baja de a un escalon`() {
+        val g = ThermalGovernor(VideoProfile.FHD30, recoverAfterMs = 100)
+        assertEquals(VideoProfile.HD24, g.update(ThermalStatus.EMERGENCY, 0).profile)
+        g.update(ThermalStatus.NONE, 10)
+        assertEquals(VideoProfile.FHD24, g.update(ThermalStatus.NONE, 110).profile)
+        assertEquals(VideoProfile.FHD30, g.update(ThermalStatus.NONE, 210).profile)
     }
 
     @Test

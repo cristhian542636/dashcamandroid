@@ -43,6 +43,7 @@ import dev.localdashcam.core.metadata.TelemetryPoint
 import dev.localdashcam.core.storage.BitrateEstimate
 import dev.localdashcam.core.storage.LoopStoragePolicy
 import dev.localdashcam.storage.ClipStorage
+import dev.localdashcam.sensors.BatterySnapshot
 import dev.localdashcam.sensors.ImpactMonitor
 import dev.localdashcam.sensors.LocationTracker
 import dev.localdashcam.sensors.ThermalMonitor
@@ -181,7 +182,12 @@ class RecordingService : LifecycleService() {
             settings = app.settings.current()
             governor.setPreferred(settings.videoProfile)
             thermalMonitor.start()
-            applyAiThermal(governor.update(thermalMonitor.status.value, SystemClock.elapsedRealtime()))
+            chargeHeatWarned = false
+            lastHeadroom = thermalMonitor.headroom()
+            val first = governor.update(thermalMonitor.status.value, SystemClock.elapsedRealtime(), lastHeadroom)
+            lastEffective = first.effective
+            hub.update { it.copy(thermalForceDim = first.forceDim) }
+            applyAiThermal(first)
             applyAiSettings()
             if (settings.analysisNeeded && alertPlayer.isMuted) {
                 hub.banner("El volumen multimedia está en 0: los avisos no se escucharán", BannerKind.WARNING)
@@ -481,13 +487,19 @@ class RecordingService : LifecycleService() {
 
     // ---------------------------------------------------------------- protección térmica
 
+    /** Margen térmico más reciente (se lee cada 10 s: Android no admite lecturas más seguidas). */
+    private var lastHeadroom: Float? = null
+    private var lastEffective = ThermalStatus.NONE
+    private var chargeHeatWarned = false
+
     private suspend fun applyThermal(status: ThermalStatus) {
-        val decision = governor.update(status, SystemClock.elapsedRealtime())
-        hub.update { it.copy(thermalStatus = status) }
+        val decision = governor.update(status, SystemClock.elapsedRealtime(), lastHeadroom)
+        hub.update { it.copy(thermalStatus = status, thermalForceDim = decision.forceDim) }
         applyAiThermal(decision)
+        onStageChanged(decision)
 
         if (decision.stopRecording) {
-            val msg = "Temperatura crítica del celular: grabación detenida para protegerlo. " +
+            val msg = "El celular se está apagando por temperatura: se guardó el último clip. " +
                 "Sácalo del sol directo y acércalo a la salida del aire acondicionado."
             logThermalEvent("THERMAL_STOP", status, msg)
             Notifications.alert(this, "Dashcam detenida por temperatura", msg)
@@ -527,23 +539,54 @@ class RecordingService : LifecycleService() {
         }
 
     /** Cada 30 s: temperatura, estado térmico y batería, para ajustar la política después. */
+    /** Avisa una sola vez cuando el carril se pausa por calor (las demás etapas son silenciosas). */
+    private suspend fun onStageChanged(decision: ThermalDecision) {
+        val before = lastEffective
+        lastEffective = decision.effective
+        if (!settings.analysisNeeded) return
+        if (before < ThermalStatus.MODERATE && decision.effective >= ThermalStatus.MODERATE) {
+            val msg = "Celular caliente: aviso de carril en pausa para enfriarlo. La grabación sigue."
+            logThermalEvent("THERMAL", decision.status, msg)
+            hub.banner(msg, BannerKind.WARNING)
+        } else if (before >= ThermalStatus.MODERATE && decision.effective < ThermalStatus.MODERATE) {
+            hub.banner("Temperatura mejor: el aviso de carril vuelve a funcionar", BannerKind.INFO)
+        }
+    }
+
+    /**
+     * Cargar calienta la batería, y la carga rápida mucho más. Si el celular está caliente
+     * y cargando, se avisa una vez por viaje.
+     */
+    private fun checkChargingHeat(battery: BatterySnapshot) {
+        if (chargeHeatWarned || battery.charging != true) return
+        val hot = (battery.temperatureC ?: 0f) >= CHARGE_HOT_BATTERY_C || lastEffective >= ThermalStatus.MODERATE
+        if (!hot) return
+        chargeHeatWarned = true
+        hub.banner("Celular caliente y cargando: mejor un cargador normal, sin carga rápida", BannerKind.WARNING)
+        Notifications.alert(
+            this, "Celular caliente mientras carga",
+            "Cargar calienta la batería. Usa un cargador de auto normal (no de carga rápida) o " +
+                "desconéctalo un rato. En Samsung: Ajustes > Batería > Más ajustes de batería > " +
+                "apaga «Carga rápida».",
+        )
+    }
+
     private fun logThermalSample() {
         val battery = thermalMonitor.battery()
         val status = thermalMonitor.status.value
         hub.update { it.copy(batteryTempC = battery.temperatureC, thermalStatus = status) }
+        if (loop.isRunning) checkChargingHeat(battery)
         val entry = ThermalLogEntity(
             timestamp = System.currentTimeMillis(),
             batteryTempC = battery.temperatureC,
             thermalStatus = status.ordinal,
-            headroom = thermalMonitor.headroom(),
+            headroom = lastHeadroom,
             batteryPercent = battery.percent,
             charging = battery.charging,
             profile = bound?.profile?.label,
             recording = loop.isRunning,
         )
         lifecycleScope.launch(Dispatchers.IO) { db.thermalLog().insert(entry) }
-        // La recuperación gradual necesita "ticks" aunque el estado no cambie.
-        if (loop.isRunning) lifecycleScope.launch { applyThermal(status) }
     }
 
     // ---------------------------------------------------------------- bucle de almacenamiento
@@ -660,6 +703,11 @@ class RecordingService : LifecycleService() {
         val speed = LocationTracker.speedKmh(fresh)
         if (fresh == null) hub.update { it.copy(gpsFix = false, speedKmh = null) }
         overlay.text.set(TelemetryFormat.overlayLine(System.currentTimeMillis()))
+        if (n % 10 == 0) {
+            lastHeadroom = thermalMonitor.headroom()
+            // La recuperación gradual y el margen térmico necesitan "ticks" aunque el estado no cambie.
+            if (loop.isRunning) lifecycleScope.launch { applyThermal(thermalMonitor.status.value) }
+        }
         if (n % 30 == 0) logThermalSample()
         if (n % 60 == 30 && loop.isRunning) lifecycleScope.launch(tripDispatcher) { runCatching { trips.save() } }
 
@@ -710,6 +758,8 @@ class RecordingService : LifecycleService() {
         const val ACTION_LOCK = "dev.localdashcam.LOCK"
         const val EVENT_MANUAL_LOCK = "MANUAL_LOCK"
         const val EVENT_FORWARD_COLLISION = "FORWARD_COLLISION"
+        /** Temperatura de batería desde la que se avisa si además está cargando. */
+        const val CHARGE_HOT_BATTERY_C = 40f
         const val EVENT_LANE_DEPARTURE = "LANE_DEPARTURE"
         private const val THERMAL_LOG_RETENTION_MS = 30L * 24 * 60 * 60 * 1000
         private const val WAKE_LOCK_MAX_MS = 12 * 60 * 60 * 1000L

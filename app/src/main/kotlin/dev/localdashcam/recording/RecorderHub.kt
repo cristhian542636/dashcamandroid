@@ -23,6 +23,8 @@ data class RecorderState(
     val speedKmh: Float? = null,
     val gpsFix: Boolean = false,
     val thermalStatus: ThermalStatus = ThermalStatus.NONE,
+    /** Protección térmica: atenuar la pantalla aunque el ajuste diga "Encendida". */
+    val thermalForceDim: Boolean = false,
     val batteryTempC: Float? = null,
     val usedBytes: Long = 0,
     val quotaBytes: Long = 0,
