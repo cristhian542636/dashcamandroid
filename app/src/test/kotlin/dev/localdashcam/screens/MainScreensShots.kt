@@ -82,7 +82,7 @@ class MainScreensShots {
         ),
     )
 
-    private fun home(name: String, ui: HomeUi) = rule.shot(name) {
+    private fun home(name: String, ui: HomeUi) = rule.shot(name, settle = true) {
         HomeContent(ui, 1_765_700_000_000L, {}, {}, {}, {}, {}, {}, {})
     }
 

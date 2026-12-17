@@ -33,11 +33,11 @@ class TripScreensShots {
         TripRowUi(4, now - 3 * day, now - 3 * day + 22 * min, 6_100.0, 18 * min, 55, listOf("LANE_DEPARTURE")),
     )
 
-    @Test fun trips() = rule.shot("20_viajes") {
+    @Test fun trips() = rule.shot("20_viajes", settle = true) {
         TripsContent(rows, Period.WEEK, {}, now, {}, {}, route = { SAMPLE_ROUTE })
     }
 
-    @Test fun trip_detail() = rule.shot("21_viaje") {
+    @Test fun trip_detail() = rule.shot("21_viaje", settle = true) {
         val start = now - 90 * min
         val pts = SAMPLE_ROUTE.mapIndexed { i, p -> TripPointEntity(i.toLong(), 1, start + i * 50_000L, p.lat, p.lon, 20f + i * 6) }
         val ev = listOf(

@@ -211,7 +211,7 @@ fun StatTile(value: String, label: String, icon: ImageVector, modifier: Modifier
         Spacer(Modifier.width(10.dp))
         Column {
             Text(value, style = MaterialTheme.typography.titleLarge, maxLines = 1)
-            Text(label, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }

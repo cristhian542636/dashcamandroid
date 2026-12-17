@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -141,9 +142,9 @@ fun TripsContent(
                 val ev = inPeriod.flatMap { it.events }
                 StatTile(Friendly.km(inPeriod.sumOf { it.distanceM }), "en ${inPeriod.size} ${if (inPeriod.size == 1) "viaje" else "viajes"}", Icons.Filled.Route, Modifier.fillMaxWidth())
                 StatTile(Friendly.duration(inPeriod.sumOf { it.movingMs }), "en movimiento", Icons.Filled.Schedule, Modifier.fillMaxWidth())
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatTile("${ev.count { it == "LANE_DEPARTURE" }}", "salidas de carril", Icons.Filled.SwapHoriz, Modifier.weight(1f), tint = WarnYellow)
-                    StatTile("${ev.count { it == "HARD_BRAKE" }}", "frenadas", Icons.AutoMirrored.Filled.TrendingDown, Modifier.weight(1f), tint = EventLook.color("HARD_BRAKE"))
+                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StatTile("${ev.count { it == "LANE_DEPARTURE" }}", "salidas de carril", Icons.Filled.SwapHoriz, Modifier.weight(1f).fillMaxHeight(), tint = WarnYellow)
+                    StatTile("${ev.count { it == "HARD_BRAKE" }}", "frenadas", Icons.AutoMirrored.Filled.TrendingDown, Modifier.weight(1f).fillMaxHeight(), tint = EventLook.color("HARD_BRAKE"))
                 }
                 StatTile("${ev.count { it == "IMPACT" }}", "golpes", Icons.Filled.CarCrash, Modifier.fillMaxWidth(), tint = RecordRed)
             }

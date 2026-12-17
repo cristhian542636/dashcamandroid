@@ -1,22 +1,5 @@
 package dev.localdashcam.ui.trips
 
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.Route
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Speed
-import dev.localdashcam.data.TripEntity
-import dev.localdashcam.ui.common.AppScreen
-import dev.localdashcam.ui.common.EventBadge
-import dev.localdashcam.ui.common.EventLook
-import dev.localdashcam.ui.common.Friendly
-import dev.localdashcam.ui.common.StatTile
-import dev.localdashcam.ui.theme.Card1
-import dev.localdashcam.ui.theme.Muted
-import dev.localdashcam.ui.theme.OkGreen
-import dev.localdashcam.ui.theme.RecordRed
-import dev.localdashcam.ui.theme.WarnYellow
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,6 +24,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -66,26 +56,51 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.localdashcam.app
+import dev.localdashcam.core.map.MapScene
+import dev.localdashcam.core.map.RoadMap
 import dev.localdashcam.core.metadata.TelemetryFormat
 import dev.localdashcam.core.trips.RouteProjection
 import dev.localdashcam.data.EventEntity
+import dev.localdashcam.data.TripEntity
 import dev.localdashcam.data.TripPointEntity
+import dev.localdashcam.map.MapPainter
+import dev.localdashcam.map.MapStyle
+import dev.localdashcam.map.RoadMapStore
+import dev.localdashcam.ui.common.AppScreen
+import dev.localdashcam.ui.common.EventBadge
+import dev.localdashcam.ui.common.EventLook
 import dev.localdashcam.ui.common.Format
+import dev.localdashcam.ui.common.Friendly
 import dev.localdashcam.ui.common.Labels
+import dev.localdashcam.ui.common.StatTile
+import dev.localdashcam.ui.theme.Card1
+import dev.localdashcam.ui.theme.Muted
+import dev.localdashcam.ui.theme.OkGreen
+import dev.localdashcam.ui.theme.RecordRed
+import dev.localdashcam.ui.theme.WarnYellow
+import kotlin.math.hypot
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.hypot
 
 /** Velocidad a la que la línea alcanza el tono más claro. */
 private const val SPEED_FULL_KMH = 100f
@@ -245,8 +260,9 @@ private fun EventRow(
 }
 
 /**
- * Recorrido sin mapa de fondo: una línea fina, de un solo tono, más clara cuanto más rápido;
- * los eventos como puntos con un anillo del color del fondo. Tocar un punto lo selecciona.
+ * Recorrido sobre el mapa de calles que viene en la app (sin Internet): una línea más clara
+ * cuanto más rápido; los tramos sin GPS, punteados. Los eventos son puntos con un anillo del
+ * color del fondo. Tocar un punto lo selecciona. Al acercar aparecen más calles y nombres.
  */
 @Composable
 private fun RouteMap(
@@ -259,23 +275,54 @@ private fun RouteMap(
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
     val transform = rememberTransformableState { z, p, _ ->
-        zoom = (zoom * z).coerceIn(1f, 20f)
+        zoom = (zoom * z).coerceIn(1f, 40f)
         pan += p
     }
-    val slow = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-    val fast = Color(0xFFB3E5FC)
+    val slow = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+    val fast = Color(0xFFE1F5FE)
     val surface = MaterialTheme.colorScheme.surface
     val located = events.filter { it.latitude != null && it.longitude != null }
 
-    Box(modifier.clip(RoundedCornerShape(12.dp))) {
-        var size by remember { mutableStateOf(androidx.compose.ui.geometry.Size.Zero) }
+    val context = LocalContext.current
+    val density = LocalDensity.current.density
+    val roadMap by produceState<RoadMap?>(null) { value = RoadMapStore.get(context) }
+    val style = remember(density) { MapStyle.dark(density) }
+    var size by remember { mutableStateOf(androidx.compose.ui.geometry.Size.Zero) }
+
+    // Calles de la zona visible: se recalculan al cambiar de escalón de zoom (x1,5) o al
+    // moverse un cuarto de pantalla, en segundo plano; mientras, queda la escena anterior.
+    val zoomStep = (ln(zoom) / ln(1.5f)).roundToInt()
+    val sceneZoom = 1.5f.pow(zoomStep)
+    val cx = size.width / 2
+    val cy = size.height / 2
+    val stepX = (size.width / 4 / sceneZoom).coerceAtLeast(1f)
+    val stepY = (size.height / 4 / sceneZoom).coerceAtLeast(1f)
+    val qx = ((cx - pan.x / zoom) / stepX).roundToInt()
+    val qy = ((cy - pan.y / zoom) / stepY).roundToInt()
+    val scene by produceState(MapScene.EMPTY, roadMap, size, zoomStep, qx, qy) {
+        val map = roadMap ?: return@produceState
+        if (size.width <= 0f) return@produceState
+        val centerX = qx * stepX
+        val centerY = qy * stepY
+        val halfW = size.width / sceneZoom
+        val halfH = size.height / sceneZoom
+        value = withContext(Dispatchers.Default) {
+            MapPainter.scene(
+                map, projection(points, located, size.width, size.height, density),
+                centerX - halfW, centerY - halfH, centerX + halfW, centerY + halfH,
+                sceneZoom, style,
+            )
+        }
+    }
+
+    Box(modifier.clip(RoundedCornerShape(12.dp)).onSizeChanged { size = it.toSize() }) {
         Canvas(
             Modifier.fillMaxSize()
                 .transformable(transform)
                 .pointerInput(located, zoom, pan) {
                     detectTapGestures(onDoubleTap = { zoom = 1f; pan = Offset.Zero }) { tap ->
                         if (size == androidx.compose.ui.geometry.Size.Zero) return@detectTapGestures
-                        val proj = projection(points, located, size.width, size.height)
+                        val proj = projection(points, located, size.width, size.height, density)
                         // Pasar el toque a coordenadas sin zoom.
                         val c = Offset(size.width / 2, size.height / 2)
                         val p = (tap - c - pan) / zoom + c
@@ -289,20 +336,34 @@ private fun RouteMap(
                     translationX = pan.x; translationY = pan.y
                 },
         ) {
-            size = this.size
-            val proj = projection(points, located, size.width, size.height)
+            drawIntoCanvas { MapPainter.draw(it.nativeCanvas, scene, style, zoom) }
+            val proj = projection(points, located, size.width, size.height, density)
             val stroke = 4.dp.toPx() / zoom
+            val dash = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx() / zoom, 6.dp.toPx() / zoom))
+            // Borde oscuro debajo, para que la ruta se lea sobre las calles.
             for (i in 1 until points.size) {
                 val a = points[i - 1]
                 val b = points[i]
-                // Huecos largos (sin GPS) no se unen con una recta.
-                if (b.timestamp - a.timestamp > 60_000) continue
+                if (b.timestamp - a.timestamp > GAP_MS) continue
+                drawLine(
+                    Card1, Offset(proj.x(a.longitude), proj.y(a.latitude)), Offset(proj.x(b.longitude), proj.y(b.latitude)),
+                    strokeWidth = stroke + 3.dp.toPx() / zoom, cap = StrokeCap.Round,
+                )
+            }
+            for (i in 1 until points.size) {
+                val a = points[i - 1]
+                val b = points[i]
+                val from = Offset(proj.x(a.longitude), proj.y(a.latitude))
+                val to = Offset(proj.x(b.longitude), proj.y(b.latitude))
+                if (b.timestamp - a.timestamp > GAP_MS) {
+                    // Hueco sin GPS (túnel, edificios): se une, punteado, para no cortar el viaje.
+                    drawLine(Muted, from, to, strokeWidth = stroke * 0.6f, cap = StrokeCap.Round, pathEffect = dash)
+                    continue
+                }
                 val speed = ((a.speedKmh ?: 0f) + (b.speedKmh ?: 0f)) / 2
                 drawLine(
                     lerp(slow, fast, (speed / SPEED_FULL_KMH).coerceIn(0f, 1f)),
-                    Offset(proj.x(a.longitude), proj.y(a.latitude)),
-                    Offset(proj.x(b.longitude), proj.y(b.latitude)),
-                    strokeWidth = stroke, cap = StrokeCap.Round,
+                    from, to, strokeWidth = stroke, cap = StrokeCap.Round,
                 )
             }
             // Inicio y fin.
@@ -317,20 +378,35 @@ private fun RouteMap(
                 drawCircle(EventColors.of(e.type), r, c)
             }
         }
-        Row(Modifier.align(Alignment.BottomStart).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.align(Alignment.BottomStart).padding(10.dp).clip(RoundedCornerShape(8.dp))
+                .background(Card1.copy(alpha = 0.85f)).padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text("● ", color = OkGreen, style = MaterialTheme.typography.labelMedium)
             Text("salida   ", color = Muted, style = MaterialTheme.typography.labelMedium)
             Text("● ", color = RecordRed, style = MaterialTheme.typography.labelMedium)
-            Text("llegada   · más claro = más rápido", color = Muted, style = MaterialTheme.typography.labelMedium)
+            Text("llegada   · más claro = más rápido · punteado = sin GPS", color = Muted, style = MaterialTheme.typography.labelMedium)
+        }
+        roadMap?.let {
+            Text(
+                it.source.substringBefore(" 20"),
+                Modifier.align(Alignment.TopEnd).padding(6.dp).clip(RoundedCornerShape(6.dp))
+                    .background(Card1.copy(alpha = 0.85f)).padding(horizontal = 6.dp, vertical = 2.dp),
+                color = Muted, style = MaterialTheme.typography.labelSmall,
+            )
         }
     }
 }
 
-private fun projection(points: List<TripPointEntity>, events: List<EventEntity>, w: Float, h: Float): RouteProjection =
+/** Más de esto sin puntos GPS se dibuja como hueco (punteado). */
+private const val GAP_MS = 60_000L
+
+private fun projection(points: List<TripPointEntity>, events: List<EventEntity>, w: Float, h: Float, density: Float): RouteProjection =
     RouteProjection(
         points.map { it.latitude } + events.mapNotNull { it.latitude },
         points.map { it.longitude } + events.mapNotNull { it.longitude },
-        w, h, padding = 24f,
+        w, h, padding = 40f * density,
     )
 
 /** Colores de los eventos: siempre acompañados del nombre del evento en la lista. */

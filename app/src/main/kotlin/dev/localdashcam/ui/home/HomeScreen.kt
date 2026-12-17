@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -66,8 +67,8 @@ import dev.localdashcam.ui.theme.Card1
 import dev.localdashcam.ui.theme.Muted
 import dev.localdashcam.ui.theme.RecordRed
 import dev.localdashcam.ui.theme.WarnYellow
-import kotlinx.coroutines.flow.combine
 import java.util.Calendar
+import kotlinx.coroutines.flow.combine
 
 data class HomeUi(
     val recording: Boolean,
@@ -204,10 +205,10 @@ fun HomeContent(
                 StatTile(ui.week.km, "recorridos", Icons.Filled.Route, Modifier.weight(1f))
                 StatTile(ui.week.driving, "manejando", Icons.Filled.Schedule, Modifier.weight(1f))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatTile("${ui.week.laneDepartures}", "salidas de carril", Icons.Filled.SwapHoriz, Modifier.weight(1f), tint = WarnYellow)
-                StatTile("${ui.week.brakes}", "frenadas", Icons.AutoMirrored.Filled.TrendingDown, Modifier.weight(1f), tint = EventLook.color("HARD_BRAKE"))
-                StatTile("${ui.week.impacts}", "golpes", Icons.Filled.CarCrash, Modifier.weight(1f), tint = RecordRed)
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatTile("${ui.week.laneDepartures}", "salidas de carril", Icons.Filled.SwapHoriz, Modifier.weight(1f).fillMaxHeight(), tint = WarnYellow)
+                StatTile("${ui.week.brakes}", "frenadas", Icons.AutoMirrored.Filled.TrendingDown, Modifier.weight(1f).fillMaxHeight(), tint = EventLook.color("HARD_BRAKE"))
+                StatTile("${ui.week.impacts}", "golpes", Icons.Filled.CarCrash, Modifier.weight(1f).fillMaxHeight(), tint = RecordRed)
             }
             if (ui.week.trips > 0 && ui.week.laneDepartures + ui.week.brakes + ui.week.impacts == 0) {
                 Text("¡Semana tranquila! Sin sustos en ${ui.week.trips} ${if (ui.week.trips == 1) "viaje" else "viajes"}.", color = Muted)

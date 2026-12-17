@@ -21,10 +21,18 @@ const val SHOTS = "build/screenshots"
  * Dibuja y guarda una captura. El reloj de animación se avanza a mano: así las animaciones
  * que no terminan nunca (el botón que late) no dejan la prueba esperando.
  */
-fun ComposeContentTestRule.shot(name: String, content: @Composable () -> Unit) {
+fun ComposeContentTestRule.shot(name: String, settle: Boolean = false, content: @Composable () -> Unit) {
     mainClock.autoAdvance = false
     setContent { DashcamTheme { content() } }
     mainClock.advanceTimeBy(700)
+    if (settle) {
+        // Lo que se calcula en segundo plano (el mapa de calles) necesita tiempo real.
+        repeat(40) {
+            Thread.sleep(75)
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            mainClock.advanceTimeByFrame()
+        }
+    }
     onRoot().captureRoboImage("$SHOTS/$name.png")
 }
 
@@ -53,9 +61,9 @@ fun FakeRoad() {
     }
 }
 
-/** Una ruta de ejemplo con curvas (Miraflores → San Isidro, aproximada). */
+/** Una ruta de ejemplo por la Av. Arequipa (Miraflores → Lince), sobre el mapa real. */
 val SAMPLE_ROUTE: List<GeoPoint> = listOf(
-    -12.1211 to -77.0297, -12.1180 to -77.0310, -12.1150 to -77.0330, -12.1120 to -77.0335,
-    -12.1090 to -77.0360, -12.1060 to -77.0372, -12.1040 to -77.0400, -12.1005 to -77.0410,
-    -12.0980 to -77.0390, -12.0950 to -77.0380, -12.0930 to -77.0350,
+    -12.11902 to -77.02892, -12.11607 to -77.02941, -12.11312 to -77.0299, -12.11018 to -77.03042,
+    -12.10723 to -77.03096, -12.10429 to -77.03149, -12.10135 to -77.03202, -12.0984 to -77.03252,
+    -12.09544 to -77.03296, -12.09247 to -77.03328, -12.0895 to -77.03366,
 ).map { GeoPoint(it.first, it.second) }
