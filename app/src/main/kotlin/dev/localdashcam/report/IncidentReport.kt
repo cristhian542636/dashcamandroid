@@ -5,18 +5,23 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.media.MediaMetadataRetriever
+import dev.localdashcam.core.map.RoadMap
 import dev.localdashcam.core.metadata.TelemetryFormat
 import dev.localdashcam.core.trips.RouteProjection
 import dev.localdashcam.data.AppDatabase
 import dev.localdashcam.data.EventEntity
 import dev.localdashcam.data.PlateReadEntity
 import dev.localdashcam.data.SegmentEntity
+import dev.localdashcam.map.MapPainter
+import dev.localdashcam.map.MapStyle
+import dev.localdashcam.map.RoadMapStore
 import dev.localdashcam.plates.PlateScanner
 import dev.localdashcam.ui.common.Format
 import dev.localdashcam.ui.common.Labels
@@ -44,6 +49,8 @@ data class ReportData(
     val to: Long,
     /** Informe de un clip completo (lectura de patentes de todo el video), no de un instante. */
     val wholeClip: Boolean = false,
+    /** Mapa de calles para el fondo del recorrido (null: se dibuja sin calles). */
+    val roadMap: RoadMap? = null,
 )
 
 /**
@@ -76,6 +83,7 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
         val hashes = clips.associate { it.id to sha256(File(it.filePath)) }
 
         return ReportData(
+            roadMap = RoadMapStore.get(context),
             event = event,
             clips = clips,
             hashes = hashes,
@@ -110,6 +118,7 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
         val hashes = clips.associate { it.id to sha256(File(it.filePath)) }
 
         return ReportData(
+            roadMap = RoadMapStore.get(context),
             event = event,
             clips = clips,
             hashes = hashes,
@@ -245,7 +254,7 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
         c.drawText("Patentes leídas en el video", MARGIN + half + 12f, y, h2)
         y += 6f
         val routeBox = RectF(MARGIN, y, MARGIN + half, minOf(y + 150f, PAGE_H - MARGIN - 20f))
-        drawRoute(c, routeBox, d.route, if (d.wholeClip) null else e)
+        drawRoute(c, routeBox, d.route, if (d.wholeClip) null else e, d.roadMap)
         var py = y + 14f
         val px = MARGIN + half + 12f
         if (d.plates.isEmpty()) {
@@ -398,38 +407,79 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
         })
     }
 
-    private fun drawRoute(c: Canvas, r: RectF, route: List<Triple<Long, Double, Double>>, e: EventEntity?) {
-        c.drawRect(r, Paint().apply { color = LIGHT_GRAY; style = Paint.Style.STROKE; strokeWidth = 0.5f })
+    /**
+     * Recorrido sobre el mapa de calles (sin Internet). Los tramos sin GPS por más de 1 minuto
+     * se unen con una línea gris punteada.
+     */
+    internal fun drawRoute(c: Canvas, r: RectF, route: List<Triple<Long, Double, Double>>, e: EventEntity?, roadMap: RoadMap?) {
         val lats = route.map { it.second } + listOfNotNull(e?.latitude)
         val lons = route.map { it.third } + listOfNotNull(e?.longitude)
         if (lats.isEmpty()) {
+            c.drawRect(r, Paint().apply { color = LIGHT_GRAY; style = Paint.Style.STROKE; strokeWidth = 0.5f })
             c.drawText("Sin GPS.", r.left + 8f, r.top + 16f, body)
             return
         }
-        val proj = RouteProjection(lats, lons, r.width(), r.height(), padding = 12f)
+        val proj = RouteProjection(lats, lons, r.width(), r.height(), padding = 14f)
+        c.save()
+        c.clipRect(r)
+        c.translate(r.left, r.top)
+        if (roadMap != null) {
+            val style = MapStyle.light()
+            MapPainter.draw(c, MapPainter.scene(roadMap, proj, 0f, 0f, r.width(), r.height(), 1f, style), style)
+        }
+        val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 3.5f; strokeCap = Paint.Cap.ROUND
+        }
         val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = SERIES; style = Paint.Style.STROKE; strokeWidth = 1.5f; strokeCap = Paint.Cap.ROUND
+            color = SERIES; style = Paint.Style.STROKE; strokeWidth = 2f; strokeCap = Paint.Cap.ROUND
         }
-        for (i in 1 until route.size) {
-            val a = route[i - 1]
-            val b = route[i]
-            if (b.first - a.first > 60_000) continue
-            c.drawLine(r.left + proj.x(a.third), r.top + proj.y(a.second), r.left + proj.x(b.third), r.top + proj.y(b.second), line)
+        val gap = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = GRAY; style = Paint.Style.STROKE; strokeWidth = 1.2f
+            pathEffect = DashPathEffect(floatArrayOf(3f, 2.5f), 0f)
         }
+        for (pass in 0..1) {
+            for (i in 1 until route.size) {
+                val a = route[i - 1]
+                val b = route[i]
+                val isGap = b.first - a.first > GAP_MS
+                val paint = when {
+                    pass == 0 && isGap -> continue
+                    pass == 0 -> halo
+                    isGap -> gap
+                    else -> line
+                }
+                c.drawLine(proj.x(a.third), proj.y(a.second), proj.x(b.third), proj.y(b.second), paint)
+            }
+        }
+        val dot = Paint(Paint.ANTI_ALIAS_FLAG)
+        val legend: String
         if (e?.latitude != null && e.longitude != null) {
-            val cx = r.left + proj.x(e.longitude)
-            val cy = r.top + proj.y(e.latitude)
-            c.drawCircle(cx, cy, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
-            c.drawCircle(cx, cy, 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = EVENT_RED })
-            c.drawText("Norte arriba · punto rojo = evento", r.left + 4f, r.bottom - 4f, small)
-        } else if (route.isNotEmpty()) {
+            val cx = proj.x(e.longitude)
+            val cy = proj.y(e.latitude)
+            c.drawCircle(cx, cy, 5f, dot.apply { color = Color.WHITE })
+            c.drawCircle(cx, cy, 3.5f, dot.apply { color = EVENT_RED })
+            legend = "Norte arriba · punto rojo = evento"
+        } else {
             // Clip completo: verde = inicio, rojo = final.
             val a = route.first()
             val b = route.last()
-            c.drawCircle(r.left + proj.x(a.third), r.top + proj.y(a.second), 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = START_GREEN })
-            c.drawCircle(r.left + proj.x(b.third), r.top + proj.y(b.second), 3.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = EVENT_RED })
-            c.drawText("Norte arriba · verde = inicio, rojo = final", r.left + 4f, r.bottom - 4f, small)
+            c.drawCircle(proj.x(a.third), proj.y(a.second), 3.5f, dot.apply { color = START_GREEN })
+            c.drawCircle(proj.x(b.third), proj.y(b.second), 3.5f, dot.apply { color = EVENT_RED })
+            legend = "Norte arriba · verde = inicio, rojo = final"
         }
+        val tag = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(220, 255, 255, 255) }
+        val legendText = legend + if (route.zipWithNext().any { (a, b) -> b.first - a.first > GAP_MS }) " · punteado = sin GPS" else ""
+        c.drawRect(0f, r.height() - 12f, small.measureText(legendText) + 8f, r.height(), tag)
+        c.drawText(legendText, 4f, r.height() - 3.5f, small)
+        roadMap?.let {
+            val source = it.source.substringBefore(" 20")
+            val tiny = text(5.5f, color = GRAY)
+            val w = tiny.measureText(source)
+            c.drawRect(r.width() - w - 6f, 0f, r.width(), 9f, tag)
+            c.drawText(source, r.width() - w - 3f, 6.5f, tiny)
+        }
+        c.restore()
+        c.drawRect(r, Paint().apply { color = LIGHT_GRAY; style = Paint.Style.STROKE; strokeWidth = 0.5f })
     }
 
     private fun text(size: Float, bold: Boolean = false, mono: Boolean = false, color: Int = Color.BLACK) =
@@ -449,6 +499,8 @@ class IncidentReport(private val context: Context, private val db: AppDatabase) 
         private const val CONTENT_W = PAGE_W - 2 * MARGIN
         private const val WINDOW_MS = 30_000L
         private const val ROUTE_MS = 120_000L
+        /** Más de esto sin puntos GPS se dibuja como hueco (punteado). */
+        private const val GAP_MS = 60_000L
         private const val PLATES_PER_PAGE = 16
         private val SCAN_TYPES = setOf("PLATE_SCAN", PlateScanner.TYPE_CLIP_SCAN)
         private val START_GREEN = Color.rgb(56, 142, 60)

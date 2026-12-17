@@ -83,7 +83,8 @@ class MapStyle(
 /** Arma y dibuja el fondo de calles sobre un Canvas de Android (pantalla o PDF). */
 object MapPainter {
 
-    private fun textPaint(style: MapStyle) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    // Texto con posiciones sin redondear: a 4-5 pt (PDF) o girado se ve parejo.
+    private fun textPaint(style: MapStyle) = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG).apply {
         textSize = style.labelSize
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
         textAlign = Paint.Align.CENTER
