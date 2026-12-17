@@ -144,7 +144,7 @@ fun SettingsContent(
                 )
                 LevelChoice(
                     "Pantalla mientras grabas",
-                    "Atenuada ahorra batería y calor; la grabación sigue igual.",
+                    "Atenuada (recomendada): se oscurece sola al minuto de grabar y calienta mucho menos. La grabación sigue igual.",
                     listOf(ScreenMode.NORMAL to "Encendida", ScreenMode.DIM to "Atenuada", ScreenMode.SYSTEM to "Se apaga"),
                     s.screenMode,
                     { m -> update { it.copy(screenMode = m) } },

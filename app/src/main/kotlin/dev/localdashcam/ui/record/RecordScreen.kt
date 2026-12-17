@@ -97,7 +97,11 @@ import dev.localdashcam.ui.theme.RecordRed
 import kotlinx.coroutines.delay
 
 private const val BANNER_MS = 6_000L
-private const val REDIM_AFTER_MS = 15_000L
+/** Al empezar a grabar, la pantalla se atenúa sola después de este tiempo. */
+private const val DIM_AFTER_MS = 60_000L
+
+/** Si la despiertas con un toque, vuelve a atenuarse tras este tiempo sin tocarla. */
+private const val REDIM_AFTER_MS = 20_000L
 
 /** Lo que muestra la pantalla de grabación, ya traducido a palabras simples. */
 data class RecordUi(
@@ -145,21 +149,25 @@ fun RecordScreen(
         onDispose { view.keepScreenOn = false }
     }
 
-    // Modo atenuado: se activa solo al grabar si el ajuste lo pide; tocar lo despierta 15 s.
+    // Modo atenuado: al grabar, si el ajuste lo pide o si el celular se está calentando.
+    // Atenuada, la vista previa de la cámara se suelta (menos trabajo para el celular);
+    // el video sigue grabándose igual. Tocar la despierta un rato.
+    val dimWanted = state.recording && (settings.screenMode == ScreenMode.DIM || state.thermalForceDim)
     var dimmed by remember { mutableStateOf(false) }
-    var lastTouch by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(state.recording, settings.screenMode, lastTouch) {
-        if (state.recording && settings.screenMode == ScreenMode.DIM) {
-            delay(REDIM_AFTER_MS)
+    var lastTouch by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(dimWanted, lastTouch) {
+        if (dimWanted) {
+            delay(if (lastTouch == 0L) DIM_AFTER_MS else REDIM_AFTER_MS)
             dimmed = true
-        } else if (!state.recording) {
+        } else {
             dimmed = false
+            if (!state.recording) lastTouch = 0L
         }
     }
     WindowBrightness(if (dimmed) 0.01f else null)
 
     if (dimmed) {
-        DimView(state, now) {
+        DimView(state, now, heat = state.thermalForceDim && settings.screenMode != ScreenMode.DIM) {
             dimmed = false
             lastTouch = System.currentTimeMillis()
         }
@@ -385,7 +393,7 @@ private fun CameraPreview(modifier: Modifier) {
  * minuto para no marcar la pantalla. Tocar en cualquier parte la despierta.
  */
 @Composable
-private fun DimView(state: RecorderState, now: Long, onWake: () -> Unit) {
+private fun DimView(state: RecorderState, now: Long, heat: Boolean, onWake: () -> Unit) {
     val minute = now / 60_000
     val dx = ((minute * 37) % 120).toInt()
     val dy = ((minute * 53) % 80).toInt()
@@ -404,7 +412,11 @@ private fun DimView(state: RecorderState, now: Long, onWake: () -> Unit) {
                     color = Color.DarkGray, fontSize = 14.sp, fontFamily = FontFamily.Monospace,
                 )
             }
-            Text("Sigue grabando · toca para ver la cámara", color = Color(0xFF202020), fontSize = 11.sp)
+            Text(
+                if (heat) "Pantalla atenuada para enfriar el celular · sigue grabando"
+                else "Sigue grabando · toca para ver la cámara",
+                color = Color(0xFF202020), fontSize = 11.sp,
+            )
         }
     }
 }
