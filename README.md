@@ -4,9 +4,9 @@ App Android de dashcam, **local-first**: todo el video, el GPS y los registros s
 celular. Pensada para un Samsung Galaxy S25 Ultra (Android 15, One UI 7) montado en el auto
 mientras manejas, con el aire acondicionado encendido.
 
-> Estado: **0.4.1 "modo fresco"** lista para probar en el auto: menos calor, el asistente solo
-> avisa la salida de carril y el video lleva solo fecha y hora. Ver
-> [0.4.1: modo fresco](#041-modo-fresco-menos-calor).
+> Estado: **0.4.2** lista para probar en el auto. Incluye el *modo fresco* de 0.4.1 (menos calor,
+> solo aviso de carril, video con fecha y hora) y el **mapa de calles sin Internet** de 0.4.2. Ver
+> [0.4.1: modo fresco](#041-modo-fresco-menos-calor) y [0.4.2: mapa de calles](#042-mapa-de-calles-sin-internet).
 
 ## Qué hace (Fase 1)
 
@@ -66,8 +66,9 @@ mientras manejas, con el aire acondicionado encendido.
 **Viajes** (botón *Viajes* en la pantalla de grabación):
 - Cada vez que grabas se arma un viaje con distancia, duración en movimiento, velocidad media y
   máxima. Si paras menos de 5 minutos (un grifo, un semáforo largo), sigue siendo el mismo viaje.
-- El recorrido se dibuja **sin mapa** (la app no tiene Internet), coloreado por velocidad, con los
-  eventos marcados. Se puede hacer zoom y tocar un evento. El botón *Mapa* abre ese punto en
+- El recorrido se dibuja sobre un **mapa de calles que viene dentro de la app** (desde 0.4.2,
+  sin Internet), coloreado por velocidad, con los eventos marcados. Se puede hacer zoom y tocar
+  un evento. El botón *Mapa* abre ese punto en
   Google Maps (es la única forma en que una ubicación sale del celular, y solo si tú lo tocas).
 
 **Informe de incidente (PDF)** (en cada evento, en el viaje o en el reproductor):
@@ -169,8 +170,8 @@ la app avisa una vez por viaje: conviene un cargador normal, sin carga rápida (
 - La app no tiene permiso de Internet y el respaldo en la nube está desactivado.
 - El modelo de IA va dentro del APK y analiza los cuadros en memoria: no se guardan imágenes
   aparte ni se envía nada. Se quitó de LiteRT el módulo que descarga modelos desde Google Play.
-- Fase 3: el recorrido se dibuja sin mapa y sin Internet. Solo el botón *Mapa* manda un punto a
-  Google Maps, y solo cuando lo tocas. El PDF y el ZIP se crean en la carpeta privada y salen
+- El recorrido se dibuja sobre el mapa de calles que viene dentro del APK: no se descarga nada.
+  Solo el botón *Mapa* manda un punto a Google Maps, y solo cuando lo tocas. El PDF y el ZIP se crean en la carpeta privada y salen
   del celular solo si tú los compartes.
 - **Las patentes son datos personales de terceros.** Se leen solo alrededor de eventos, se guardan
   solo en el celular (recortes en la carpeta privada de la app) y conviene compartirlas solo para
@@ -186,13 +187,15 @@ core/   Lógica pura en Kotlin/JVM, con pruebas unitarias:
         política térmica, formato de metadatos/SRT, y en la Fase 2:
         preproceso de cuadros, decodificación YOLO, seguimiento, colisión
         frontal, sonido del aviso y consumo de batería; en la Fase 3: viajes,
-        proyección del recorrido, carril y formato de patentes de Perú.
+        proyección del recorrido, carril y formato de patentes de Perú; en 0.4.2:
+        map/ (lectura del mapa de calles, detalle según el zoom y nombres).
 app/    App Android:
         recording/  servicio, cámara (CameraX), segmentos, superposición, notificaciones
         ai/         modelo YOLO11n (LiteRT, solo con el aviso de choque) y el analizador de cuadros
         trips/      viajes a partir del GPS
         report/     informe de incidente en PDF
         plates/     lectura de patentes sobre los clips de un evento (ONNX Runtime)
+        map/        carga del mapa de calles y su dibujo (pantalla y PDF)
         alert/      sonido del aviso de colisión
         sensors/    GPS, acelerómetro, estado térmico
         storage/    carpeta de clips, limpieza en bucle, exportar/compartir
@@ -200,8 +203,9 @@ app/    App Android:
         ui/         pantallas en Compose: grabación, Hoy, Mis videos, reproductor, viajes,
                     ajustes, bienvenida, rendimiento; common/ tiene los componentes y textos
                     amigables (Friendly, EventLook)
-tools/  Exportación reproducible del modelo (export_model.sh, verify_model.py) y
-        descarga de los modelos de patentes (plates/fetch_models.sh)
+tools/  Exportación reproducible del modelo (export_model.sh, verify_model.py),
+        descarga de los modelos de patentes (plates/fetch_models.sh) y armado del
+        mapa de calles (map/build_map.py)
 ```
 
 ### Librerías y por qué
@@ -494,6 +498,22 @@ Con el soporte y el cargador de siempre y el aire acondicionado como siempre:
 **32. Samsung no bloquea.** Al terminar el viaje largo, abre la cámara de Samsung y otra app: no
 debe aparecer el aviso de Samsung de que el celular está demasiado caliente.
 
+### 0.4.2: mapa de calles
+
+**33. Viaje en el mapa.** Abre *Viajes* y un viaje: el recorrido debe verse sobre las calles, y
+caer encima de las avenidas por donde pasaste (el GPS puede correrse unos metros). Arriba a la
+derecha, *© OpenStreetMap · Overture*. La primera vez el mapa puede tardar 1–2 segundos.
+
+**34. Zoom y nombres.** Pellizca para acercar: deben aparecer más calles y sus nombres. Muévete
+con un dedo y toca dos veces para volver. Anota si se traba.
+
+**35. Huecos sin GPS.** Si pasaste por un túnel o un paso a desnivel largo, ese tramo debe verse
+como una línea gris punteada que une el antes y el después (no cortado).
+
+**36. Informe PDF.** Abre el informe de un evento y el *Informe PDF* de un clip: el recuadro
+*Recorrido* debe tener las calles de fondo con nombres. Imprímelo o ábrelo en la computadora y
+mira si se lee bien.
+
 ### Registros técnicos (opcional)
 
 Con el cable conectado:
@@ -515,6 +535,8 @@ adb logcat -s RecordingService SegmentLoop CameraPipeline LoopCleaner OverlayRen
 - 0.4.0: qué pantalla o texto sigue pareciendo técnico o confuso, y qué te gustaría ver en Hoy.
 - 0.4.1: si la grabación se detuvo o no, a qué minuto salió cada aviso de calor, el CSV de
   temperaturas, si el cargador es de carga rápida, y si el video tiene cortes al atenuarse.
+- 0.4.2: si el recorrido cae sobre las calles correctas, si los nombres se leen, si el zoom va
+  fluido y cuánto tarda en aparecer el mapa la primera vez.
 
 ## Limitaciones conocidas
 
@@ -544,7 +566,11 @@ adb logcat -s RecordingService SegmentLoop CameraPipeline LoopCleaner OverlayRen
   1234-5A se descartan.
 - Patentes: hay que detener la grabación o esperar a que se cierre el clip del evento para que se
   lean; si la app se cierra antes, se retoman al volver a abrirla.
-- El recorrido no tiene mapa de fondo (sin Internet). Para ver el lugar exacto está el botón Mapa.
+- Mapa: trae todas las calles de Lima y Callao, pero del resto del Perú solo las carreteras
+  principales; en otra ciudad verás la carretera de llegada y no sus calles. Es una foto de
+  OpenStreetMap de diciembre de 2026: una calle nueva o un cambio de sentido no aparece hasta
+  que se vuelva a armar (`tools/map/build_map.py`). No muestra el sentido de las calles ni
+  lugares (grifos, comisarías).
 
 ## Evaluación de la NPU (Snapdragon 8 Elite)
 
@@ -561,6 +587,27 @@ Se evaluó correr el modelo en la NPU (Hexagon) con LiteRT y se decidió **no in
 Si en la prueba la pantalla de rendimiento muestra que la IA calienta o gasta demasiado, el
 siguiente paso es probar la NPU (con el modelo cuantizado a INT8) y medir el consumo comparando.
 
+## 0.4.2: mapa de calles (sin Internet)
+
+Antes el recorrido era una línea sola sobre fondo blanco. Desde 0.4.2 la app trae **dentro del
+APK** un mapa de calles (3,1 MB) armado con datos de OpenStreetMap (vía Overture Maps):
+
+- **Lima y Callao**: todas las pistas para autos, de Ancón a Pucusana y del mar a Chosica,
+  con sus nombres (*Av.*, *Jr.*, *Ca.* abreviados).
+- **Resto del Perú**: autopistas, troncales y vías principales (Panamericana, Carretera Central,
+  Interoceánica…), para viajes fuera de Lima.
+
+Dónde se ve:
+- **Detalle del viaje**: calles en gris, carreteras en ámbar, la ruta encima. Al acercar con
+  los dedos aparecen las calles chicas y sus nombres (todas las calles, sin encimarse).
+- **Miniaturas** de Hoy y Mis viajes: las avenidas de fondo.
+- **Informe de incidente y del clip (PDF)**: el recuadro *Recorrido* con calles y nombres,
+  en grises claros para imprimir.
+- Los tramos **sin GPS** por más de 1 minuto (túneles, edificios altos) se unen con una línea
+  **gris punteada** en vez de cortar el recorrido.
+
+Nada se descarga: el mapa viene en la app y la app sigue sin permiso de Internet.
+
 ## Licencias
 
 - Código de la app: del autor del proyecto.
@@ -568,5 +615,7 @@ siguiente paso es probar la NPU (con el modelo cuantizado a INT8) y medir el con
   hay problema. Si algún día la app se distribuye a terceros, hay que publicar el código fuente
   completo bajo AGPL o comprar la licencia comercial de Ultralytics, o cambiar de modelo.
 - LiteRT: Apache 2.0.
+- **Mapa de calles: © OpenStreetMap contributors, Overture Maps Foundation, licencia ODbL**
+  (ver `third_party/overture/NOTICE.md`). La app muestra la atribución en cada mapa.
 - Modelos de patentes: detector de open-image-models y OCR de fast-plate-ocr, ambos **MIT**
   (ver `third_party/open-image-models/` y `third_party/fast-plate-ocr/`). ONNX Runtime: MIT.
